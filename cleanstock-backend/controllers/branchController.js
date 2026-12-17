@@ -3,6 +3,7 @@ const stock = require('../services/stockService');
 const { toId, parsePagination, startOfDay } = require('../utils/format');
 const { getSettings, effectiveBranchId } = require('../services/settingsService');
 
+// Lista todas las sucursales ordenadas por nombre
 const getBranches = async (req, res) => {
   try {
     const branches = await PhysicalSpace.find().sort({ name: 1 }).lean();
@@ -16,6 +17,7 @@ const getBranches = async (req, res) => {
   }
 };
 
+// Crea una sucursal y lo registra en la auditoría
 const createBranch = async (req, res) => {
   try {
     const { name, description, address, phone, type } = req.body;
@@ -40,6 +42,7 @@ const createBranch = async (req, res) => {
 
     res.status(201).json(branch);
   } catch (error) {
+    // El nombre de la sucursal ya existe
     if (error.code === 11000) {
       return res.status(400).json({ message: 'Ya existe una sucursal con ese nombre.' });
     }
@@ -48,6 +51,7 @@ const createBranch = async (req, res) => {
   }
 };
 
+// Elimina una sucursal, le saca la sucursal a sus usuarios y borra su stock (no deja borrar el local principal en modo un solo local)
 const deleteBranch = async (req, res) => {
   try {
     const { id } = req.params;
@@ -58,10 +62,12 @@ const deleteBranch = async (req, res) => {
     }
 
     const settings = await getSettings();
+    // No se puede borrar el local principal en modo un solo local
     if (settings.singleBranchMode && String(settings.mainBranchId) === String(id)) {
       return res.status(400).json({ message: 'No se puede eliminar el local principal mientras el negocio trabaja en modo de un solo local.' });
     }
 
+    // Les saca la sucursal a sus usuarios y borra su stock
     await User.updateMany({ physicalSpaceId: id }, { physicalSpaceId: null });
 
     await BranchStock.deleteMany({ branchId: id });
@@ -81,6 +87,7 @@ const deleteBranch = async (req, res) => {
   }
 };
 
+// Edita una sucursal controlando que no se repita el nombre
 const updateBranch = async (req, res) => {
   try {
     const { id } = req.params;
@@ -91,6 +98,7 @@ const updateBranch = async (req, res) => {
       return res.status(404).json({ message: 'Sucursal no encontrada' });
     }
 
+    // Si cambia el nombre, controla que no lo tenga otra sucursal
     if (name) {
       const nameExists = await PhysicalSpace.findOne({ name });
       if (nameExists && nameExists._id.toString() !== id) {
@@ -117,10 +125,12 @@ const updateBranch = async (req, res) => {
     res.status(500).json({ message: 'Error actualizando sucursal', error: error.message });
   }
 };
+// Devuelve los productos con stock en una sucursal y cuánto hay disponible (total menos reservado)
 const getAvailableProducts = async (req, res) => {
   try {
     const branch = await PhysicalSpace.findById(req.params.id).lean();
     if (!branch) return res.status(404).json({ message: 'Sucursal no encontrada' });
+    // Calcula en la base el disponible de cada producto (total menos reservado)
     const rows = await BranchStock.aggregate([
       { $match: { branchId: branch._id } },
       {
@@ -133,6 +143,7 @@ const getAvailableProducts = async (req, res) => {
       },
       { $match: { quantity: { $gt: 0 } } }
     ]);
+    // Con includeTotal devuelve también el total y lo reservado
     if (req.query.includeTotal === 'true') {
       return res.json(rows.map(r => ({
         productId: r.productId.toString(),
@@ -141,12 +152,14 @@ const getAvailableProducts = async (req, res) => {
         available: Math.max(0, r.available)
       })));
     }
+    // Si no, solo los que tienen algo disponible
     res.json(rows.filter(r => r.available > 0).map(r => ({ productId: r.productId.toString(), available: r.available })));
   } catch (error) {
     res.status(500).json({ message: 'Error obteniendo los productos disponibles', error: error.message });
   }
 };
 
+// Devuelve el stock de una sucursal con los lotes de cada producto
 const getBranchStock = async (req, res) => {
   try {
     const { id } = req.params;
@@ -156,6 +169,7 @@ const getBranchStock = async (req, res) => {
       return res.status(404).json({ message: 'Sucursal no encontrada' });
     }
 
+    // Trae el stock y, de cada producto, cuántos lotes tiene y cuándo vence el próximo
     const [stockItems, lotsByProduct] = await Promise.all([
       BranchStock.find({ branchId: id })
         .populate({
@@ -174,6 +188,7 @@ const getBranchStock = async (req, res) => {
       const productObj = item.productId && typeof item.productId === 'object' ? item.productId : null;
       const categoryObj = productObj && productObj.categoryId && typeof productObj.categoryId === 'object' ? productObj.categoryId : null;
 
+      // Mínimo de la sucursal o, si no tiene, el general del producto
       const effectiveMin = item.branchMinStock !== null && item.branchMinStock !== undefined
         ? item.branchMinStock
         : (productObj?.minimumStock || 0);
@@ -226,11 +241,13 @@ const getBranchStock = async (req, res) => {
   }
 };
 
+// Ajuste manual de stock por lote (suma o resta); si algo falla a mitad de camino, deshace lo hecho
 const adjustBranchStock = async (req, res) => {
   try {
     const { id } = req.params;
     const { productId, reason } = req.body;
 
+    // Arma la lista de ajustes (uno o varios lotes) y descarta los que valen 0
     const lines = (Array.isArray(req.body.adjustments)
       ? req.body.adjustments
       : [{ lotId: req.body.lotId, quantity: req.body.quantity }])
@@ -241,6 +258,7 @@ const adjustBranchStock = async (req, res) => {
       return res.status(400).json({ message: 'La cantidad del ajuste no puede ser 0' });
     }
     const lotIds = lines.filter(l => l.lotId).map(l => l.lotId);
+    // No se puede repetir un lote
     if (new Set(lotIds).size !== lotIds.length) {
       return res.status(400).json({ message: 'Hay un lote repetido en el ajuste' });
     }
@@ -255,11 +273,13 @@ const adjustBranchStock = async (req, res) => {
     ]);
     if (!branch) return res.status(404).json({ message: 'Sucursal no encontrada' });
     if (!product) return res.status(404).json({ message: 'Producto no encontrado' });
+    // Todos los lotes tienen que ser de ese producto en esta sucursal
     if (lotDocs.length !== lotIds.length) {
       return res.status(404).json({ message: 'El lote no corresponde a ese producto en esta sucursal' });
     }
     const lotsById = new Map(lotDocs.map(l => [l._id.toString(), l]));
 
+    // No se puede restar de un lote más de lo que tiene
     for (const line of lines) {
       const lot = line.lotId && lotsById.get(line.lotId);
       if (lot && line.quantity < 0 && -line.quantity > lot.remaining) {
@@ -267,6 +287,7 @@ const adjustBranchStock = async (req, res) => {
       }
     }
 
+    // Suma de todos los ajustes: si es negativa resta stock, si es positiva suma
     const net = lines.reduce((sum, l) => sum + l.quantity, 0);
     let stockRecord;
     if (net < 0) {
@@ -284,6 +305,7 @@ const adjustBranchStock = async (req, res) => {
     }
 
     const applied = [];
+    // Deshace lo hecho si un lote falla a mitad de camino
     const undo = async () => {
       for (const a of applied) {
         await StockEntry.updateOne({ _id: a.lot._id }, { $inc: { remaining: -a.quantity }, $set: { status: a.lot.status } });
@@ -291,6 +313,7 @@ const adjustBranchStock = async (req, res) => {
       if (net < 0) await stock.increaseStock(id, productId, -net);
       else if (net > 0) await stock.decreaseAvailableStock(id, productId, net);
     };
+    // Ajusta cada lote; si queda en 0 pasa a AGOTADO
     for (const line of lines.filter(l => l.lotId)) {
       const lot = lotsById.get(line.lotId);
       const newRemaining = { $add: ['$remaining', line.quantity] };
@@ -302,6 +325,7 @@ const adjustBranchStock = async (req, res) => {
         } }],
         { returnDocument: 'after', updatePipeline: true }
       );
+      // Otro cambió el lote mientras tanto: deshace todo
       if (!updated) {
         await undo();
         return res.status(409).json({ message: `El lote ${lot.lotNumber} cambió mientras se ajustaba. Volvé a abrir el ajuste e intentá de nuevo.` });
@@ -311,10 +335,12 @@ const adjustBranchStock = async (req, res) => {
 
     const general = lines.find(l => !l.lotId);
     let generalLots = [];
+    // Si resta sin indicar lote, descuenta de los lotes que vencen primero
     if (general && general.quantity < 0 && !Array.isArray(req.body.adjustments)) {
       generalLots = await stock.consumeLots(id, productId, -general.quantity);
     }
 
+    // Registra un movimiento por cada ajuste
     for (const line of lines) {
       const lot = line.lotId && lotsById.get(line.lotId);
       await stock.recordMovement({
@@ -344,11 +370,13 @@ const adjustBranchStock = async (req, res) => {
   }
 };
 
+// Historial de movimientos de stock con filtros y páginas (el que no es Administrador ve solo su sucursal)
 const getStockMovements = async (req, res) => {
   try {
     const { branchId, productId, type, from, to } = req.query;
     const filter = {};
 
+    // El que no es Administrador ve solo su sucursal
     if (req.user.role !== 'Administrador') {
       const ownBranch = await effectiveBranchId(req.user);
       if (!ownBranch) return res.json({ items: [], total: 0, page: 1, pages: 1 });
@@ -358,6 +386,7 @@ const getStockMovements = async (req, res) => {
     }
     if (productId) filter.productId = productId;
     if (type) filter.type = { $in: String(type).split(',') };
+    // Filtro por fechas: desde el inicio del día "desde" hasta el final del día "hasta"
     if (from || to) {
       filter.createdAt = {};
       if (from) filter.createdAt.$gte = startOfDay(from);
@@ -412,6 +441,7 @@ const getStockMovements = async (req, res) => {
   }
 };
 
+// Exporta las funciones para usarlas en las rutas
 module.exports = {
   getBranches,
   createBranch,

@@ -1,12 +1,15 @@
+// Entregas cargadas y filtros de movimientos del Responsable
 window.loadedDeliveries = [];
 const respMovementFilters = { page: 1, type: 'INGRESO,INGRESO_EXTRAORDINARIO,EGRESO' };
 
+// Carga el panel del Responsable
 async function loadResponsablePanel() {
   await ensureBaseData();
   if (!isSingleBranch()) loadResponsableDeliveries();
   loadRecentStockTable();
 }
 
+// Carga los pedidos despachados que tiene que recibir su sucursal
 async function loadResponsableDeliveries() {
   const tbody = document.getElementById('table-resp-deliveries-body');
   setTableLoading(tbody, 6, 2);
@@ -38,6 +41,7 @@ async function loadResponsableDeliveries() {
   }
 }
 
+// Texto y color de cada tipo de movimiento
 const MOVEMENT_LABELS = {
   INGRESO: ['Ingreso', 'status-entregado'],
   INGRESO_EXTRAORDINARIO: ['Ingreso extraordinario', 'status-warning'],
@@ -49,17 +53,20 @@ const MOVEMENT_LABELS = {
   DISCREPANCIA: ['Discrepancia', 'status-rechazado']
 };
 
+// Etiqueta del tipo de movimiento
 function movementBadge(m) {
   const [label, cls] = MOVEMENT_LABELS[m.type] || [m.type, 'status-preparacion'];
   const sub = m.subtype ? ` · ${capitalize(String(m.subtype).toLowerCase().replace(/_/g, ' '))}` : '';
   return `<span class="status-badge ${cls}">${escapeHtml(label + sub)}</span>`;
 }
 
+// Cantidad con signo: verde si suma, rojo si resta
 function signedQty(q) {
   const cls = q > 0 ? 'qty-in' : q < 0 ? 'qty-out' : '';
   return `<span class="qty-signed ${cls}">${q > 0 ? '+' : ''}${q}</span>`;
 }
 
+// Carga los últimos movimientos de stock de la sucursal
 async function loadRecentStockTable() {
   const tbody = document.getElementById('table-resp-recent-stock');
   setTableLoading(tbody, 7, 4);
@@ -95,12 +102,14 @@ async function loadRecentStockTable() {
   }
 }
 
+// Filtro por tipo de movimiento
 document.getElementById('resp-movements-type')?.addEventListener('change', (e) => {
   respMovementFilters.type = e.target.value;
   respMovementFilters.page = 1;
   loadRecentStockTable();
 });
 
+// Después de cambiar el stock, recarga la pantalla que esté abierta
 function afterStockChange() {
   if (state.currentTab === 'panel-responsable') loadRecentStockTable();
   if (state.currentTab === 'panel-stock-view') loadBranchStockPanel();
@@ -110,9 +119,11 @@ function afterStockChange() {
   refreshNotifications();
 }
 
+// Ingreso de stock: la lista de productos a cargar y el modo (directo o provisión)
 let draftStockEntryItems = [];
 let stockEntryMode = 'direct';
 
+// Abre el formulario de ingreso, directo o como provisión
 async function openCreateStockEntryModal(mode = 'direct') {
   stockEntryMode = mode === 'provision' ? 'provision' : 'direct';
   document.getElementById('stock-modal-title').textContent = stockEntryMode === 'provision' ? 'Nueva Provisión' : 'Agregar Ingreso de Stock';
@@ -131,8 +142,10 @@ async function openCreateStockEntryModal(mode = 'direct') {
   renderStockModalItemsTable();
   openModal('modal-create-stock-entry');
 }
+// Botón de ingreso de stock
 document.getElementById('btn-open-stock-entry-modal')?.addEventListener('click', () => openCreateStockEntryModal('direct'));
 
+// Si el producto vence, el lote y la fecha son obligatorios
 function updateLotFields(product) {
   const needsExp = !product || product.perishable !== false;
   const lotInput = document.getElementById('stock-modal-lot-number');
@@ -149,6 +162,7 @@ function updateLotFields(product) {
   document.querySelectorAll('#modal-create-stock-entry .lot-opt').forEach(el => el.classList.toggle('hidden', needsExp));
 }
 
+// Buscador de marca del ingreso
 let stockEntryBrandPicker = null;
 function entryBrandPicker() {
   const host = document.getElementById('stock-modal-brand-picker');
@@ -156,12 +170,14 @@ function entryBrandPicker() {
   return stockEntryBrandPicker;
 }
 
+// Al elegir producto, ajusta los campos de lote
 document.getElementById('stock-modal-product-select')?.addEventListener('change', (e) => {
   const product = state.products.find(p => p.id === e.target.value);
   updateLotFields(product);
   entryBrandPicker()?.set(product?.brandId || null);
 });
 
+// Agrega un producto a la lista del ingreso
 document.getElementById('btn-stock-modal-add-item')?.addEventListener('click', () => {
   const productId = document.getElementById('stock-modal-product-select').value;
   const quantity = parseInt(document.getElementById('stock-modal-product-qty').value, 10) || 0;
@@ -198,17 +214,20 @@ document.getElementById('btn-stock-modal-add-item')?.addEventListener('click', (
   renderStockModalItemsTable();
 });
 
+// Dibuja la lista del ingreso
 function renderStockModalItemsTable() {
   renderDraftItems('table-stock-modal-items-body', 'stock-modal-items-count', draftStockEntryItems, 'removeStockModalItem',
     'Aún no agregaste insumos a la lista de ingreso.',
     item => `<td>${item.brandName ? escapeHtml(item.brandName) : '<span class="muted">—</span>'}</td><td>${item.lotNumber ? `<span class="badge">${escapeHtml(item.lotNumber)}</span>` : '<span class="muted">Sin lote</span>'}</td><td>${item.expirationDate ? formatDateOnly(item.expirationDate) : '<span class="muted">Sin vencimiento</span>'}</td>`);
 }
 
+// Saca un producto de la lista
 window.removeStockModalItem = (index) => {
   draftStockEntryItems.splice(index, 1);
   renderStockModalItemsTable();
 };
 
+// Manda los productos de a uno; devuelve los que fallaron para dejarlos en la lista
 async function submitDraftItems(items, send) {
   const failed = [];
   for (const item of [...items]) {
@@ -222,6 +241,7 @@ async function submitDraftItems(items, send) {
   return failed;
 }
 
+// Confirma el ingreso: como provisión manda todo junto; directo, producto por producto
 document.getElementById('form-create-stock-entry-modal')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const branchId = document.getElementById('stock-modal-branch').value;
@@ -266,8 +286,10 @@ document.getElementById('form-create-stock-entry-modal')?.addEventListener('subm
   afterStockChange();
 });
 
+// Ingreso informal: la lista de productos
 let draftInformalEntryItems = [];
 
+// Abre el formulario de ingreso informal
 async function openCreateInformalEntryModal() {
   await ensureBaseData();
   fillSelect(document.getElementById('informal-modal-branch'), entryBranches(), { placeholder: 'Seleccionar sucursal destino...', placeholderDisabled: true, getLabel: branchLabel, value: userBranchId() });
@@ -278,8 +300,10 @@ async function openCreateInformalEntryModal() {
   renderInformalModalItemsTable();
   openModal('modal-create-informal-entry');
 }
+// Botón de ingreso informal
 document.getElementById('btn-open-informal-entry-modal')?.addEventListener('click', openCreateInformalEntryModal);
 
+// Agrega un producto a la lista del ingreso informal
 document.getElementById('btn-informal-modal-add-item')?.addEventListener('click', () => {
   const productId = document.getElementById('informal-modal-product-select').value;
   const quantity = parseInt(document.getElementById('informal-modal-product-qty').value, 10) || 0;
@@ -295,15 +319,18 @@ document.getElementById('btn-informal-modal-add-item')?.addEventListener('click'
   renderInformalModalItemsTable();
 });
 
+// Dibuja la lista del ingreso informal
 function renderInformalModalItemsTable() {
   renderDraftItems('table-informal-modal-items-body', 'informal-modal-items-count', draftInformalEntryItems, 'removeInformalModalItem', 'Aún no agregaste artículos a este ingreso extraordinario.');
 }
 
+// Saca un producto de la lista
 window.removeInformalModalItem = (index) => {
   draftInformalEntryItems.splice(index, 1);
   renderInformalModalItemsTable();
 };
 
+// Confirma el ingreso informal
 document.getElementById('form-create-informal-entry-modal')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const branchId = document.getElementById('informal-modal-branch').value;
@@ -328,8 +355,10 @@ document.getElementById('form-create-informal-entry-modal')?.addEventListener('s
   afterStockChange();
 });
 
+// Egreso de stock: la lista de productos
 let draftExitItems = [];
 
+// Abre el formulario de egreso (se puede abrir con datos cargados, por ejemplo desde Vencimientos)
 async function openExitModal(prefill = {}) {
   await ensureBaseData();
   const branches = operableBranches();
@@ -348,8 +377,10 @@ async function openExitModal(prefill = {}) {
   renderExitItemsTable();
   openModal('modal-exit');
 }
+// Botón de egreso
 document.getElementById('btn-open-exit-modal')?.addEventListener('click', () => openExitModal());
 
+// Muestra cuánto hay disponible del producto en la sucursal
 async function showExitAvailability() {
   const hint = document.getElementById('exit-available');
   const branchId = document.getElementById('exit-branch').value;
@@ -365,9 +396,11 @@ async function showExitAvailability() {
   } catch (err) {
   }
 }
+// Actualiza el disponible al cambiar producto o sucursal
 document.getElementById('exit-product-select')?.addEventListener('change', showExitAvailability);
 document.getElementById('exit-branch')?.addEventListener('change', showExitAvailability);
 
+// Agrega un producto a la lista del egreso
 document.getElementById('btn-exit-add-item')?.addEventListener('click', () => {
   const productId = document.getElementById('exit-product-select').value;
   const quantity = parseInt(document.getElementById('exit-product-qty').value, 10) || 0;
@@ -384,15 +417,18 @@ document.getElementById('btn-exit-add-item')?.addEventListener('click', () => {
   renderExitItemsTable();
 });
 
+// Dibuja la lista del egreso
 function renderExitItemsTable() {
   renderDraftItems('table-exit-items-body', 'exit-items-count', draftExitItems, 'removeExitItem', 'Aún no agregaste artículos.');
 }
 
+// Saca un producto de la lista
 window.removeExitItem = (index) => {
   draftExitItems.splice(index, 1);
   renderExitItemsTable();
 };
 
+// Confirma el egreso de los productos de la lista
 document.getElementById('form-exit')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const branchId = document.getElementById('exit-branch').value;

@@ -1,9 +1,12 @@
+// Pedidos cargados y la vista elegida (tablero o lista)
 window.loadedDispatchOrders = [];
 let dispatchView = 'board';
 
+// A qué estado pasa cada pedido y el texto del botón
 const NEXT_STATUS = { PENDIENTE: 'EN_PREPARACION', EN_PREPARACION: 'DESPACHADO' };
 const NEXT_ACTION_LABEL = { PENDIENTE: 'Iniciar preparación', EN_PREPARACION: 'Marcar despachado' };
 
+// Carga los pedidos del Despachante
 async function loadDespachantePanel() {
   if (!window.loadedDispatchOrders.length) {
     document.querySelectorAll('#dispatch-board .kanban-cards').forEach(col => {
@@ -20,6 +23,7 @@ async function loadDespachantePanel() {
   }
 }
 
+// Arma la tarjeta de un pedido en el tablero
 function dispatchCardHtml(order) {
   const next = NEXT_STATUS[order.status];
   const items = (order.OrderItems || []).map(i => `<li>${escapeHtml(i.Product?.name || 'Insumo')} <strong>x${i.quantity}</strong></li>`).join('');
@@ -45,6 +49,7 @@ function dispatchCardHtml(order) {
     </article>`;
 }
 
+// Reparte los pedidos en las columnas del tablero según su estado
 function renderDispatchBoard() {
   const byStatus = { PENDIENTE: [], EN_PREPARACION: [], DESPACHADO: [], ENTREGADO: [] };
   window.loadedDispatchOrders.forEach(o => byStatus[o.status]?.push(o));
@@ -59,6 +64,7 @@ function renderDispatchBoard() {
   });
 }
 
+// Dibuja la vista de lista con el filtro de estado
 function renderDispatchList() {
   const tbody = document.getElementById('table-despachante-orders-body');
   const selectedStatus = document.getElementById('despachante-filter-status')?.value || '';
@@ -88,8 +94,10 @@ function renderDispatchList() {
   }).join('');
 }
 
+// Filtro de estado
 document.getElementById('despachante-filter-status')?.addEventListener('change', renderDispatchList);
 
+// Cambia entre tablero y lista
 document.querySelectorAll('[data-dispatch-view]').forEach(btn => {
   btn.addEventListener('click', () => {
     dispatchView = btn.dataset.dispatchView;
@@ -99,6 +107,7 @@ document.querySelectorAll('[data-dispatch-view]').forEach(btn => {
   });
 });
 
+// Cambia el estado de un pedido en el servidor y recarga
 window.updateOrderStatus = async (orderId, newStatus) => {
   try {
     await apiFetch(`/orders/${orderId}/status`, { method: 'PUT', body: JSON.stringify({ status: newStatus }) });
@@ -111,8 +120,10 @@ window.updateOrderStatus = async (orderId, newStatus) => {
   }
 };
 
+// Tarjeta que se está arrastrando
 let draggedCard = null;
 
+// Al empezar a arrastrar, marca las columnas donde se puede soltar
 document.addEventListener('dragstart', (e) => {
   const card = e.target.closest?.('.kanban-card[draggable="true"]');
   if (!card) return;
@@ -124,9 +135,11 @@ document.addEventListener('dragstart', (e) => {
   document.querySelector(`.kanban-col[data-status="${target}"]`)?.classList.add('drop-allowed');
 });
 
+// Al soltar, limpia las marcas
 document.addEventListener('dragend', () => {
   draggedCard?.classList.remove('dragging');
   draggedCard = null;
+  // Solo deja soltar la tarjeta en la columna del estado siguiente
   document.querySelectorAll('.kanban-col').forEach(c => c.classList.remove('drop-allowed', 'drop-hover'));
 });
 
@@ -137,6 +150,7 @@ document.querySelectorAll('.kanban-col').forEach(col => {
     col.classList.add('drop-hover');
   });
   col.addEventListener('dragleave', () => col.classList.remove('drop-hover'));
+  // Al soltar en la columna correcta, cambia el estado del pedido
   col.addEventListener('drop', (e) => {
     if (!draggedCard || NEXT_STATUS[draggedCard.dataset.status] !== col.dataset.status) return;
     e.preventDefault();

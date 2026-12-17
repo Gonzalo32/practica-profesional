@@ -1,3 +1,4 @@
+// Formulario de inicio de sesión
 const loginForm = document.getElementById('login-form');
 if (loginForm) {
   loginForm.addEventListener('submit', async (e) => {
@@ -8,11 +9,13 @@ if (loginForm) {
     submit.disabled = true;
 
     try {
+      // Manda usuario y contraseña al servidor
       const data = await apiFetch('/auth/login', {
         method: 'POST',
         body: JSON.stringify({ username, password })
       });
 
+      // Guarda el token y el usuario en el navegador para no tener que entrar de nuevo
       state.token = data.token;
       state.user = data.user;
       localStorage.setItem('cleanstock_token', data.token);
@@ -21,6 +24,7 @@ if (loginForm) {
       showToast(`¡Bienvenido, ${getUserDisplayName(state.user)}!`, 'success');
       loginForm.reset();
       initApp();
+    // Si falló, borra lo guardado y muestra el error
     } catch (err) {
       localStorage.removeItem('cleanstock_token');
       localStorage.removeItem('cleanstock_user');
@@ -31,8 +35,10 @@ if (loginForm) {
   });
 }
 
+// Botón de cerrar sesión
 document.getElementById('btn-logout')?.addEventListener('click', logout);
 
+// Cierra la sesión: borra el token y el usuario y vuelve al login
 function logout() {
   state.token = null;
   state.user = null;
@@ -47,6 +53,7 @@ function logout() {
   if (loginForm) loginForm.reset();
 }
 
+// Muestra el nombre, rol y sucursal del usuario en el menú
 function updateSidebarUserProfile() {
   if (!state.user) return;
 
@@ -78,7 +85,9 @@ function updateSidebarUserProfile() {
   avatarEl.textContent = initials.toUpperCase();
 }
 
+// Arranca la app después del login: trae los datos actualizados del usuario y arma el menú
 async function initApp() {
+  // Sin sesión vuelve al login
   if (!state.token || !state.user) {
     logout();
     return;
@@ -89,6 +98,7 @@ async function initApp() {
   updateSidebarUserProfile();
 
   try {
+    // Pide los datos actualizados del usuario
     const freshUser = await apiFetch('/auth/me');
     state.user = { ...state.user, ...freshUser };
     localStorage.setItem('cleanstock_user', JSON.stringify(state.user));
@@ -101,11 +111,13 @@ async function initApp() {
     }
   }
 
+  // Carga la configuración y los datos base, y arma el menú según el rol
   await Promise.all([loadSettings(), loadBaseData()]);
   renderNavigation();
   startNotificationPolling();
 }
 
+// Íconos de cada sección del menú
 const NAV_ICONS = {
   home: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
   admin: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
@@ -124,6 +136,7 @@ const NAV_ICONS = {
   despachante: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>'
 };
 
+// Secciones del menú que ve cada rol (es comodidad: la seguridad real está en el servidor)
 const NAV_BY_ROLE = {
   Administrador: [
     ['home', 'Inicio'],
@@ -162,8 +175,10 @@ const NAV_BY_ROLE = {
   ]
 };
 
+// Secciones que se ocultan en modo un solo local
 const MULTI_BRANCH_SECTIONS = ['branches', 'solicitante'];
 
+// Devuelve las secciones del menú del usuario
 function navigationForUser() {
   let tabs = NAV_BY_ROLE[state.user.role] || [];
   if (isSingleBranch() && ['Administrador', 'Usuario Responsable'].includes(state.user.role)) {
@@ -174,6 +189,7 @@ function navigationForUser() {
   return tabs;
 }
 
+// Dibuja el menú lateral
 function renderNavigation() {
   const nav = document.getElementById('main-navigation');
   nav.innerHTML = '';
@@ -198,17 +214,20 @@ function renderNavigation() {
   }
 }
 
+// Marca la sección elegida y la muestra
 function switchTab(activeTabEl) {
   document.querySelectorAll('.tab-link').forEach(el => el.classList.remove('active'));
   activeTabEl.classList.add('active');
   activatePanel(activeTabEl.dataset.panel);
 }
 
+// Va a una sección desde otro lado (por ejemplo, desde un botón del inicio)
 function goToPanel(panelId) {
   const tab = document.querySelector(`.tab-link[data-panel="${panelId}"]`);
   if (tab) switchTab(tab);
 }
 
+// Oculta todas las secciones y muestra la elegida
 function activatePanel(panelId) {
   document.querySelectorAll('.panel').forEach(p => p.classList.add('hidden'));
   document.getElementById(panelId)?.classList.remove('hidden');
@@ -216,6 +235,7 @@ function activatePanel(panelId) {
   refreshPanelData(panelId);
 }
 
+// Carga los datos de la sección que se abrió
 function refreshPanelData(panelId) {
   const loaders = {
     'panel-home': loadHomePanel,
@@ -238,11 +258,14 @@ function refreshPanelData(panelId) {
   }
 }
 
+// Funciones que cargan cada pestaña interna
 const subTabLoaders = {};
+// Registra qué función carga cada pestaña interna
 function onSubTab(subpanelId, loader) {
   subTabLoaders[subpanelId] = loader;
 }
 
+// Cambia de pestaña interna dentro de una sección
 document.querySelectorAll('.btn-tab').forEach(btn => {
   btn.addEventListener('click', () => {
     const parentPanel = btn.closest('.panel');

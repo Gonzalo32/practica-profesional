@@ -1,6 +1,8 @@
+// Conteo abierto en pantalla y la búsqueda
 let activeCount = null;
 let countSearch = '';
 
+// Carga la pantalla de conteos con las sucursales del usuario
 async function loadCountsPanel() {
   await ensureBaseData();
   const branches = operableBranches();
@@ -17,6 +19,7 @@ async function loadCountsPanel() {
   await loadCountsHistory();
 }
 
+// Carga el historial de conteos
 async function loadCountsHistory() {
   const tbody = document.getElementById('table-counts-history');
   setTableLoading(tbody, 7, 2);
@@ -48,6 +51,7 @@ async function loadCountsHistory() {
   }
 }
 
+// Abre un conteo nuevo en la sucursal elegida
 document.getElementById('btn-start-count')?.addEventListener('click', async () => {
   const branchId = document.getElementById('count-branch-select').value;
   if (!branchId) return;
@@ -68,6 +72,7 @@ document.getElementById('btn-start-count')?.addEventListener('click', async () =
   }
 });
 
+// Abre un conteo para cargar lo contado
 window.openCountEditor = async (countId) => {
   try {
     activeCount = await apiFetch(`/counts/${countId}`);
@@ -80,11 +85,13 @@ window.openCountEditor = async (countId) => {
   }
 };
 
+// Cierra el editor de conteo
 function hideCountEditor() {
   activeCount = null;
   document.getElementById('count-editor').classList.add('hidden');
 }
 
+// Dibuja los productos del conteo con lo que dice el sistema, lo contado y la diferencia
 function renderCountEditor() {
   if (!activeCount) return hideCountEditor();
   const editable = activeCount.status === 'ABIERTO';
@@ -122,6 +129,7 @@ function renderCountEditor() {
   }).join('');
 }
 
+// Al escribir una cantidad, la guarda en memoria y actualiza la diferencia
 document.getElementById('table-count-items')?.addEventListener('input', (e) => {
   if (!e.target.classList.contains('count-input') || !activeCount) return;
   const item = activeCount.items.find(i => i.productId === e.target.dataset.productId);
@@ -135,6 +143,7 @@ document.getElementById('table-count-items')?.addEventListener('input', (e) => {
   document.getElementById('count-progress').textContent = `${counted} de ${activeCount.items.length} productos contados`;
 });
 
+// Con Enter pasa al producto siguiente
 document.getElementById('table-count-items')?.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || !e.target.classList.contains('count-input')) return;
   e.preventDefault();
@@ -142,11 +151,13 @@ document.getElementById('table-count-items')?.addEventListener('keydown', (e) =>
   inputs[inputs.indexOf(e.target) + 1]?.focus();
 });
 
+// Búsqueda de productos dentro del conteo
 document.getElementById('count-search')?.addEventListener('input', debounce((e) => {
   countSearch = e.target.value.toLowerCase().trim();
   renderCountEditor();
 }, 200));
 
+// Guarda en el servidor lo contado hasta ahora
 async function saveCountProgress(silent = false) {
   if (!activeCount) return false;
   try {
@@ -162,10 +173,12 @@ async function saveCountProgress(silent = false) {
   }
 }
 
+// Botón guardar
 document.getElementById('btn-count-save')?.addEventListener('click', async () => {
   if (await saveCountProgress()) renderCountEditor();
 });
 
+// Cierra el conteo: muestra las diferencias, pide confirmar y ajusta el stock
 document.getElementById('btn-count-close')?.addEventListener('click', async () => {
   if (!activeCount) return;
   const withDiff = activeCount.items.filter(i => i.countedQty !== null && i.countedQty !== i.systemQty);
@@ -193,6 +206,7 @@ document.getElementById('btn-count-close')?.addEventListener('click', async () =
   }
 });
 
+// Cancela el conteo sin tocar el stock
 document.getElementById('btn-count-cancel')?.addEventListener('click', async () => {
   if (!activeCount) return;
   const ok = await confirmDialog({

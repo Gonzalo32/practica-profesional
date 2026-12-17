@@ -1,5 +1,7 @@
+// Filtros de la tabla de sucursales
 const branchFilters = { search: '', type: '' };
 
+// Carga las sucursales
 async function loadBranchesPanel() {
   const tbody = document.getElementById('table-branches-body');
   setTableLoading(tbody, 6, 3);
@@ -12,6 +14,7 @@ async function loadBranchesPanel() {
   }
 }
 
+// Filtros de búsqueda y tipo
 document.getElementById('branch-search-input')?.addEventListener('input', debounce((e) => {
   branchFilters.search = e.target.value.toLowerCase().trim();
   renderFilteredBranches();
@@ -21,6 +24,7 @@ document.getElementById('branch-filter-type')?.addEventListener('change', (e) =>
   renderFilteredBranches();
 });
 
+// Filtra y dibuja la tabla de sucursales
 function renderFilteredBranches() {
   const tbody = document.getElementById('table-branches-body');
   const filtered = state.branches.filter(b => {
@@ -54,6 +58,7 @@ function renderFilteredBranches() {
     </tr>`).join('');
 }
 
+// Muestra los datos de una sucursal
 window.openViewBranchModal = (branchId) => {
   const branch = state.branches.find(b => b.id === branchId);
   if (!branch) return;
@@ -66,12 +71,15 @@ window.openViewBranchModal = (branchId) => {
   openModal('modal-view-branch');
 };
 
+// Contador de caracteres de la descripción
 const branchDesc = document.getElementById('branch-description');
 const branchCounter = document.getElementById('branch-desc-counter');
 branchDesc?.addEventListener('input', () => { branchCounter.textContent = `${branchDesc.value.length} / 200`; });
 
+// Abre el formulario de sucursal (nueva o para editar)
 window.openBranchModal = (branchId = null) => {
   const branch = branchId ? state.branches.find(b => b.id === branchId) : null;
+  // Guarda la sucursal: si tiene id la edita, si no la crea
   document.getElementById('form-branch').reset();
   document.getElementById('branch-id').value = branch?.id || '';
   document.getElementById('branch-name').value = branch?.name || '';
@@ -106,6 +114,7 @@ document.getElementById('form-branch')?.addEventListener('submit', async (e) => 
   }
 });
 
+// Elimina una sucursal después de confirmar
 window.deleteBranch = async (branchId) => {
   const branch = state.branches.find(b => b.id === branchId);
   const ok = await confirmDialog({
@@ -124,10 +133,12 @@ window.deleteBranch = async (branchId) => {
   }
 };
 
+// Stock por sucursal: los productos cargados, la sucursal elegida y la búsqueda
 let currentStockItems = [];
 let currentStockBranch = null;
 let stockSearch = '';
 
+// Carga la pantalla de stock con las sucursales que puede ver el usuario
 async function loadBranchStockPanel() {
   await ensureBaseData();
   const canManageStock = hasRole('Administrador', 'Usuario Responsable');
@@ -149,6 +160,7 @@ async function loadBranchStockPanel() {
   else renderEmptyRow(document.getElementById('table-branch-stock-body'), 8, 'No tenés una sucursal asignada', 'Pedile al administrador que te asigne una.');
 }
 
+// Carga el stock de una sucursal
 async function loadStockForBranch(branchId) {
   const tbody = document.getElementById('table-branch-stock-body');
   setTableLoading(tbody, 8);
@@ -173,6 +185,7 @@ async function loadStockForBranch(branchId) {
   }
 }
 
+// Filtra por búsqueda y, si se pide, solo los que están bajos
 function filteredStockItems() {
   const onlyLow = document.getElementById('stock-view-filter').value === 'low';
   return currentStockItems.filter(item => {
@@ -183,6 +196,7 @@ function filteredStockItems() {
   });
 }
 
+// Muestra el próximo vencimiento: rojo si ya venció, amarillo si vence en 30 días o menos
 function expirationCell(date) {
   if (!date) return '<span class="muted">—</span>';
   const now = new Date();
@@ -191,11 +205,14 @@ function expirationCell(date) {
   return `<span class="${cls}">${formatDateOnly(date)}</span>`;
 }
 
+// Página actual y cantidad por página
 let stockPage = 1;
 const STOCK_PER_PAGE = 10;
 
+// Lotes de cada producto
 let lotsByProduct = new Map();
 
+// Muestra los lotes de un producto
 function openStockLotsModal(productId) {
   const item = currentStockItems.find(i => String(i.Producto?.id || i.productId) === String(productId));
   if (!item) return;
@@ -229,11 +246,13 @@ function openStockLotsModal(productId) {
   openModal('modal-stock-lots');
 }
 
+// Botón para ver los lotes de un producto
 document.getElementById('table-branch-stock-body')?.addEventListener('click', (e) => {
   const btn = e.target.closest('.stock-expand-btn');
   if (btn) openStockLotsModal(btn.dataset.product);
 });
 
+// Dibuja la tabla de stock con total, reservado y disponible
 function renderStockTable() {
   const tbody = document.getElementById('table-branch-stock-body');
   const items = filteredStockItems();
@@ -282,6 +301,7 @@ function renderStockTable() {
   });
 }
 
+// Filtros de sucursal, stock bajo y búsqueda
 document.getElementById('stock-view-branch-select')?.addEventListener('change', (e) => {
   if (e.target.value) loadStockForBranch(e.target.value);
 });
@@ -295,6 +315,7 @@ document.getElementById('stock-view-search')?.addEventListener('input', debounce
   renderStockTable();
 }, 200));
 
+// Datos para exportar el stock
 registerExporter('stock', async () => ({
   title: `Stock ${currentStockBranch?.name || ''}`.trim(),
   columns: [
@@ -310,6 +331,7 @@ registerExporter('stock', async () => ({
   rows: filteredStockItems()
 }));
 
+// Ajuste de stock: productos, lotes y cantidades del formulario
 let adjustBranchStockItems = [];
 let adjustBranchLotsByProduct = new Map();
 let adjustLots = [];
@@ -317,6 +339,7 @@ let adjustWithoutLot = 0;
 let adjustBranchRequest = 0;
 let renderAdjustProductDropdown = () => {};
 
+// Carga los productos con stock de la sucursal elegida para el ajuste
 async function loadAdjustBranchProducts(branchId, { focusSearch = false } = {}) {
   const searchInput = document.getElementById('adjust-product-search');
   const hiddenInput = document.getElementById('adjust-product');
@@ -371,6 +394,7 @@ async function loadAdjustBranchProducts(branchId, { focusSearch = false } = {}) 
   }
 }
 
+// Habilita el buscador de productos solo si hay sucursal elegida
 function updateAdjustSearchInputState(focusSearch = false) {
   const searchInput = document.getElementById('adjust-product-search');
   if (!searchInput) return;
@@ -387,6 +411,7 @@ function updateAdjustSearchInputState(focusSearch = false) {
   }
 }
 
+// Buscador de productos del ajuste
 function setupAdjustProductSearch() {
   const searchInput = document.getElementById('adjust-product-search');
   const hiddenInput = document.getElementById('adjust-product');
@@ -530,6 +555,7 @@ function setupAdjustProductSearch() {
 
 setupAdjustProductSearch();
 
+// Muestra los lotes del producto elegido para indicar cuánto ajustar de cada uno
 function loadAdjustLots() {
   const branchId = document.getElementById('adjust-branch').value;
   const productId = document.getElementById('adjust-product').value;
@@ -582,6 +608,7 @@ function loadAdjustLots() {
   }
 }
 
+// Lee las cantidades a ajustar de cada lote
 function readAdjustVariants() {
   return [...document.querySelectorAll('.adjust-variant-qty')].map(input => {
     const inStock = Number(input.dataset.stock) || 0;
@@ -596,6 +623,7 @@ function readAdjustVariants() {
   });
 }
 
+// Muestra cuánto queda en cada lote (en rojo si da negativo) y el total a descontar
 function updateAdjustVariantsTotal() {
   const variants = readAdjustVariants();
   let totalDeduct = 0;
@@ -612,6 +640,7 @@ function updateAdjustVariantsTotal() {
     : 'Indicá cuántas unidades descontar en la(s) variante(s) que quieras dar de baja.';
 }
 
+// Recalcula al escribir o tocar + y -
 document.getElementById('adjust-variants-body')?.addEventListener('input', updateAdjustVariantsTotal);
 document.getElementById('adjust-variants-body')?.addEventListener('click', (e) => {
   const btn = e.target.closest('.adjust-step-btn');
@@ -625,10 +654,12 @@ document.getElementById('adjust-variants-body')?.addEventListener('click', (e) =
   updateAdjustVariantsTotal();
 });
 
+// Si cambia la sucursal, recarga los productos
 document.getElementById('adjust-branch')?.addEventListener('change', (e) => {
   loadAdjustBranchProducts(e.target.value, { focusSearch: true });
 });
 
+// Abre el ajuste de stock (solo Administrador y Responsable)
 document.getElementById('btn-toggle-stock-adjust')?.addEventListener('click', () => {
   if (!hasRole('Administrador', 'Usuario Responsable')) return showToast('Tu rol no puede dar de baja stock.', 'error');
   const branches = operableBranches();
@@ -641,12 +672,14 @@ document.getElementById('btn-toggle-stock-adjust')?.addEventListener('click', ()
   loadAdjustBranchProducts(current, { focusSearch: false });
 });
 
+// Si el motivo es "Otro", pide escribirlo
 document.getElementById('adjust-reason-select')?.addEventListener('change', (e) => {
   const isOther = e.target.value === 'Otro';
   document.getElementById('adjust-reason-other-group').classList.toggle('hidden', !isOther);
   document.getElementById('adjust-reason-other').required = isOther;
 });
 
+// Manda el ajuste al servidor con los lotes y el motivo
 document.getElementById('form-stock-adjust')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const branchId = document.getElementById('adjust-branch').value;
@@ -704,8 +737,10 @@ document.getElementById('form-stock-adjust')?.addEventListener('submit', async (
   }
 });
 
+// Filtros de movimientos
 const movementFilters = { page: 1, type: '', productId: '', from: '', to: '' };
 
+// Carga la pantalla de movimientos
 async function loadMovementsPanel() {
   await ensureBaseData();
   const branches = operableBranches();
@@ -728,17 +763,20 @@ async function loadMovementsPanel() {
   else renderEmptyRow(document.getElementById('table-movements-body'), 7, 'No tenés una sucursal asignada', 'Pedile al administrador que te asigne una.');
 }
 
+// Título con la sucursal elegida
 function updateMovementsTitle() {
   const branchId = document.getElementById('movements-branch-select').value;
   document.getElementById('movements-branch-title').textContent = branchId ? `Movimientos — ${getBranchName(branchId)}` : 'Movimientos de Stock';
 }
 
+// Si cambia la sucursal, recarga los movimientos
 document.getElementById('movements-branch-select')?.addEventListener('change', () => {
   updateMovementsTitle();
   movementFilters.page = 1;
   loadMovementsTraceability();
 });
 
+// Arma la consulta con los filtros
 function movementsQuery(extra = {}) {
   const params = new URLSearchParams({ page: movementFilters.page, limit: 15, ...extra });
   const branchId = document.getElementById('movements-branch-select').value;
@@ -747,6 +785,7 @@ function movementsQuery(extra = {}) {
   return `/branches/movements?${params}`;
 }
 
+// Carga y dibuja los movimientos de stock con páginas
 async function loadMovementsTraceability() {
   const tbody = document.getElementById('table-movements-body');
   setTableLoading(tbody, 7, 4);
@@ -783,6 +822,7 @@ async function loadMovementsTraceability() {
   });
 });
 
+// Datos para exportar los movimientos
 registerExporter('movements', async () => ({
   title: `Movimientos ${getBranchName(document.getElementById('movements-branch-select').value) || ''}`.trim(),
   columns: [

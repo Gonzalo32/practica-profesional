@@ -4,8 +4,10 @@ const app = require('./app');
 const { connectDB, mongoose, User } = require('./models');
 const { seedDemo } = require('./services/demoSeed');
 
+// Script para cargar los datos de demostración a mano
 async function main() {
   const password = process.env.ADMIN_INITIAL_PASSWORD;
+  // Sin clave en el .env no sigue
   if (!password) {
     console.error('Falta ADMIN_INITIAL_PASSWORD en el archivo .env. Definila y volvé a ejecutar el script.');
     process.exit(1);
@@ -14,6 +16,7 @@ async function main() {
   try {
     await connectDB();
 
+    // Si no hay Administrador, lo crea primero
     if (!(await User.exists({ role: 'Administrador' }))) {
       await User.create({
         username: 'admin@cleanstock.com',
@@ -26,6 +29,7 @@ async function main() {
       });
     }
 
+    // Carga los datos y muestra los usuarios creados
     const { users } = await seedDemo(app, password);
     console.log('Datos de demostración cargados. Usuarios (todos con la clave de ADMIN_INITIAL_PASSWORD):');
     users.forEach(u => console.log(`  - ${u}`));
@@ -37,4 +41,5 @@ async function main() {
   }
 }
 
+// Ejecuta el script
 main();

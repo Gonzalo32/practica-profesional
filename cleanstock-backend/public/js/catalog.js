@@ -1,6 +1,8 @@
+// Filtros y cantidad por página del catálogo
 const catalogFilters = { search: '', category: '', page: 1 };
 const CATALOG_PER_PAGE = 10;
 
+// Carga el catálogo de productos
 async function loadCatalogPanel() {
   const tbody = document.getElementById('table-catalog-body');
   if (!state.products.length) setTableLoading(tbody, 7);
@@ -14,6 +16,7 @@ async function loadCatalogPanel() {
   }
 }
 
+// Filtros de búsqueda y categoría
 document.getElementById('catalog-search-input')?.addEventListener('input', debounce((e) => {
   catalogFilters.search = e.target.value.toLowerCase().trim();
   catalogFilters.page = 1;
@@ -25,6 +28,7 @@ document.getElementById('catalog-filter-category')?.addEventListener('change', (
   renderCatalogTable();
 });
 
+// Filtra y dibuja la tabla de productos
 function renderCatalogTable() {
   const tbody = document.getElementById('table-catalog-body');
   const canEdit = hasRole('Administrador', 'Usuario Responsable');
@@ -69,6 +73,7 @@ function renderCatalogTable() {
   });
 }
 
+// Abre el formulario de producto (nuevo o para editar)
 window.openProductModal = async (productId = null) => {
   await ensureBaseData();
   const product = productId ? state.products.find(p => p.id === productId) : null;
@@ -92,6 +97,7 @@ window.openProductModal = async (productId = null) => {
 };
 document.getElementById('btn-open-create-product-modal')?.addEventListener('click', () => openProductModal());
 
+// Guarda el producto: si tiene id lo edita, si no lo crea
 document.getElementById('form-product')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const id = document.getElementById('prod-id').value;
@@ -120,9 +126,11 @@ document.getElementById('form-product')?.addEventListener('submit', async (e) =>
   }
 });
 
+// Página y cantidad por página de categorías
 let categoriesPage = 1;
 const CATEGORIES_PER_PAGE = 10;
 
+// Carga las categorías
 async function loadCategoriesPanel() {
   const tbody = document.getElementById('table-categories-body');
   setTableLoading(tbody, 4, 3);
@@ -134,6 +142,7 @@ async function loadCategoriesPanel() {
   }
 }
 
+// Dibuja la tabla de categorías
 function renderCategoriesTable() {
   const tbody = document.getElementById('table-categories-body');
   const canManage = hasRole('Administrador', 'Usuario Responsable');
@@ -173,6 +182,7 @@ function renderCategoriesTable() {
   });
 }
 
+// Muestra una categoría con sus productos
 window.openViewCategoryModal = (catId) => {
   const cat = state.categories.find(c => String(c.id) === String(catId));
   if (!cat) return;
@@ -194,6 +204,7 @@ window.openViewCategoryModal = (catId) => {
   openModal('modal-view-category');
 };
 
+// Abre el formulario de categoría (nueva o para editar)
 window.openCategoryModal = (catId = null) => {
   const cat = catId ? state.categories.find(c => String(c.id) === String(catId)) : null;
   document.getElementById('form-create-category').reset();
@@ -207,6 +218,7 @@ window.openCategoryModal = (catId = null) => {
 
 document.getElementById('btn-open-create-category-modal')?.addEventListener('click', () => openCategoryModal());
 
+// Elimina una categoría después de confirmar
 window.deleteCategory = async (catId) => {
   const cat = state.categories.find(c => String(c.id) === String(catId));
   if (!cat) return;
@@ -227,6 +239,7 @@ window.deleteCategory = async (catId) => {
   }
 };
 
+// Guarda la categoría
 document.getElementById('form-create-category')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const id = document.getElementById('cat-id').value;

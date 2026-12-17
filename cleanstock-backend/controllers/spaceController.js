@@ -1,9 +1,11 @@
 const { PhysicalSpace, ActivityLog } = require('../models');
 
+// Crea un espacio físico controlando que no se repita el nombre
 const createSpace = async (req, res) => {
   try {
     const { name, description, type } = req.body;
 
+    // El nombre no se puede repetir
     const spaceExists = await PhysicalSpace.findOne({ name });
     if (spaceExists) {
       return res.status(400).json({ message: 'Ya existe un espacio físico con ese nombre' });
@@ -23,6 +25,7 @@ const createSpace = async (req, res) => {
   }
 };
 
+// Lista los espacios físicos ordenados por nombre
 const getSpaces = async (req, res) => {
   try {
     const spaces = await PhysicalSpace.find().sort({ name: 1 }).lean();
@@ -36,6 +39,7 @@ const getSpaces = async (req, res) => {
   }
 };
 
+// Edita un espacio físico controlando que no se repita el nombre
 const updateSpace = async (req, res) => {
   try {
     const { id } = req.params;
@@ -50,6 +54,7 @@ const updateSpace = async (req, res) => {
       space.type = type;
     }
 
+    // Si cambia el nombre, controla que no lo tenga otro espacio
     if (name) {
       const nameExists = await PhysicalSpace.findOne({ name });
       if (nameExists && nameExists._id.toString() !== id) {
@@ -76,6 +81,7 @@ const updateSpace = async (req, res) => {
   }
 };
 
+// Elimina un espacio físico y lo registra en la auditoría
 const deleteSpace = async (req, res) => {
   try {
     const { id } = req.params;
@@ -100,6 +106,7 @@ const deleteSpace = async (req, res) => {
   }
 };
 
+// Exporta las funciones para usarlas en las rutas
 module.exports = {
   createSpace,
   getSpaces,

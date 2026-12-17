@@ -1,16 +1,20 @@
+// Herramientas de pruebas de Node y ayudas comunes (helpers.js)
 const { describe, test, before, after, beforeEach } = require('node:test');
 const { app, request, startDatabase, stopDatabase, clearDatabase, seedScenario, auth, createUser, login, expect } = require('./helpers');
 const { PhysicalSpace, User } = require('../models');
 
 let s;
 
+// Antes de todas las pruebas arranca una base en memoria; al final la apaga
 before(startDatabase);
 after(stopDatabase);
+// Antes de cada prueba vacía la base y carga el escenario de prueba (sucursales, producto y usuarios)
 beforeEach(async () => {
   await clearDatabase();
   s = await seedScenario();
 });
 
+// Cambia la configuración como Administrador
 const setSettings = (data) => request(app).put('/api/settings').set(auth(s.tokens.admin)).send(data);
 
 describe('Configuración del negocio y modo de un solo local', () => {

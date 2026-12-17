@@ -1,3 +1,4 @@
+// Carga el panel del Administrador: indicadores y gráficos
 async function loadAdminPanel() {
   loadAdminStats();
   loadDashboardCharts();
@@ -6,6 +7,7 @@ async function loadAdminPanel() {
   if (active && subTabLoaders[`subpanel-${active}`]) subTabLoaders[`subpanel-${active}`]();
 }
 
+// Carga los números de las tarjetas (usuarios, alertas, pedidos)
 async function loadAdminStats() {
   try {
     const [users, kpis] = await Promise.all([apiFetch('/users'), apiFetch('/alerts/kpis')]);
@@ -27,6 +29,7 @@ async function loadAdminStats() {
   }
 }
 
+// Al tocar la tarjeta de alertas, abre la pestaña de alertas
 document.getElementById('card-admin-alerts')?.addEventListener('click', () => {
   const tab = document.querySelector('#panel-admin .btn-tab[data-sub="admin-alerts"]');
   if (tab) {
@@ -35,13 +38,16 @@ document.getElementById('card-admin-alerts')?.addEventListener('click', () => {
   }
 });
 
+// Gráficos dibujados y los últimos datos, para redibujar al cambiar el tema
 const charts = {};
 let lastDashboardData = null;
 
+// Lee un color del tema actual
 function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+// Colores de los gráficos según el tema
 function chartTheme() {
   return {
     text: cssVar('--text-muted'),
@@ -54,6 +60,7 @@ function chartTheme() {
   };
 }
 
+// Dibuja un gráfico (si ya existía, lo reemplaza)
 function renderChart(id, config) {
   const canvas = document.getElementById(id);
   if (!canvas || !window.Chart) return;
@@ -61,6 +68,7 @@ function renderChart(id, config) {
   charts[id] = new window.Chart(canvas, config);
 }
 
+// Opciones comunes de los gráficos
 function baseChartOptions(t, extra = {}) {
   return {
     responsive: true,
@@ -74,6 +82,7 @@ function baseChartOptions(t, extra = {}) {
   };
 }
 
+// Dibuja los gráficos del panel: stock por sucursal, pedidos por estado, movimientos y faltantes
 function drawDashboardCharts(data) {
   if (!data) return;
   if (!window.Chart) {
@@ -110,6 +119,7 @@ function drawDashboardCharts(data) {
   });
 }
 
+// Pide los datos del panel al servidor y dibuja los gráficos
 async function loadDashboardCharts() {
   try {
     lastDashboardData = await apiFetch('/reports/dashboard');
@@ -119,14 +129,17 @@ async function loadDashboardCharts() {
   }
 }
 
+// Si cambia el tema, redibuja los gráficos con los colores nuevos
 document.addEventListener('theme:changed', () => {
   if (state.currentTab === 'panel-admin') drawDashboardCharts(lastDashboardData);
 });
 
+// Usuarios cargados, filtros y cantidad por página
 let loadedUsersList = [];
 const userFilters = { search: '', role: '', branch: '', page: 1 };
 const USERS_PER_PAGE = 8;
 
+// Carga los usuarios
 async function loadAdminUsers() {
   const tbody = document.getElementById('table-users-body');
   if (!loadedUsersList.length) setTableLoading(tbody, 8);
@@ -140,6 +153,7 @@ async function loadAdminUsers() {
   }
 }
 
+// Filtros de la tabla de usuarios
 document.getElementById('user-search-input')?.addEventListener('input', debounce((e) => {
   userFilters.search = e.target.value.toLowerCase().trim();
   userFilters.page = 1;
@@ -156,6 +170,7 @@ document.getElementById('user-filter-branch')?.addEventListener('change', (e) =>
   renderFilteredUsers();
 });
 
+// Filtra y dibuja la tabla de usuarios con páginas
 function renderFilteredUsers() {
   const tbody = document.getElementById('table-users-body');
 
@@ -204,6 +219,7 @@ function renderFilteredUsers() {
   });
 }
 
+// Muestra los datos de un usuario
 window.openViewUserModal = (userId) => {
   const user = loadedUsersList.find(u => String(u.id) === String(userId));
   if (!user) return;
@@ -224,6 +240,7 @@ window.openViewUserModal = (userId) => {
   openModal('modal-view-user');
 };
 
+// La sucursal es obligatoria para todos los roles menos Administrador
 function setupBranchRoleToggle(roleSelectId, spaceSelectId, reqId) {
   const roleSelect = document.getElementById(roleSelectId);
   const spaceSelect = document.getElementById(spaceSelectId);
@@ -238,14 +255,17 @@ function setupBranchRoleToggle(roleSelectId, spaceSelectId, reqId) {
   return update;
 }
 
+// Aplica esa regla en el formulario de crear y en el de editar
 const updateNewUserBranchField = setupBranchRoleToggle('new-user-role', 'new-user-space', 'new-user-space-req');
 const updateEditUserBranchField = setupBranchRoleToggle('edit-user-role', 'edit-user-space', 'edit-user-space-req');
 
+// Llena las listas de sucursales del formulario
 async function prepareUserFormSelects(prefix, user = null) {
   await ensureBaseData();
   fillSelect(document.getElementById(`${prefix}-space`), state.branches, { placeholder: 'Seleccionar Sucursal...', value: user?.physicalSpaceId, getLabel: branchLabel });
 }
 
+// Abre el formulario de usuario nuevo
 document.getElementById('btn-open-create-user-modal')?.addEventListener('click', async () => {
   document.getElementById('form-create-user').reset();
   await prepareUserFormSelects('new-user');
@@ -253,6 +273,7 @@ document.getElementById('btn-open-create-user-modal')?.addEventListener('click',
   openModal('modal-create-user');
 });
 
+// Abre el formulario de edición con los datos del usuario
 window.openEditUserModal = async (userId) => {
   const user = loadedUsersList.find(u => String(u.id) === String(userId));
   if (!user) return;
@@ -274,6 +295,7 @@ window.openEditUserModal = async (userId) => {
   openModal('modal-edit-user');
 };
 
+// Lee los datos del formulario de usuario
 function readUserForm(prefix) {
   const val = (id) => document.getElementById(`${prefix}-${id}`)?.value.trim() || '';
   const email = val('email');
@@ -296,6 +318,7 @@ function readUserForm(prefix) {
   };
 }
 
+// Crea el usuario
 document.getElementById('form-create-user')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const data = { ...readUserForm('new-user'), password: document.getElementById('new-user-password').value };
@@ -314,6 +337,7 @@ document.getElementById('form-create-user')?.addEventListener('submit', async (e
   }
 });
 
+// Guarda los cambios del usuario
 document.getElementById('form-edit-user')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const id = document.getElementById('edit-user-id').value;
@@ -334,6 +358,7 @@ document.getElementById('form-edit-user')?.addEventListener('submit', async (e) 
   }
 });
 
+// Da de baja un usuario después de confirmar
 window.deactivateUser = async (userId) => {
   const user = loadedUsersList.find(u => String(u.id) === String(userId));
   const ok = await confirmDialog({
@@ -353,8 +378,10 @@ window.deactivateUser = async (userId) => {
   }
 };
 
+// Pedido que se está revisando
 let activeApprovalOrderId = null;
 
+// Carga los pedidos en Revisión
 async function loadAdminApprovals() {
   const tbody = document.getElementById('table-admin-approvals-body');
   setTableLoading(tbody, 5, 2);
@@ -384,8 +411,10 @@ async function loadAdminApprovals() {
     renderErrorRow(tbody, 5, err.message);
   }
 }
+// Se carga al abrir la pestaña de aprobaciones
 onSubTab('subpanel-admin-approvals', loadAdminApprovals);
 
+// Aprueba un pedido después de confirmar
 window.approveOrder = async (orderId) => {
   const ok = await confirmDialog({
     title: 'Aprobar pedido',
@@ -405,6 +434,7 @@ window.approveOrder = async (orderId) => {
   }
 };
 
+// Rechaza un pedido después de confirmar (pasa por el cambio de estado)
 window.rejectOrder = async (orderId) => {
   const ok = await confirmDialog({
     title: 'Rechazar pedido',
@@ -425,8 +455,10 @@ window.rejectOrder = async (orderId) => {
   }
 };
 
+// Alertas de stock cargadas
 let loadedAlerts = [];
 
+// Carga y dibuja las alertas de stock bajo
 async function loadAlerts() {
   const tbody = document.getElementById('table-alerts-body');
   setTableLoading(tbody, 8, 3);
@@ -455,9 +487,11 @@ async function loadAlerts() {
     renderErrorRow(tbody, 8, err.message);
   }
 }
+// Se carga al abrir la pestaña de alertas
 onSubTab('subpanel-admin-alerts', loadAlerts);
 document.getElementById('btn-refresh-alerts')?.addEventListener('click', loadAlerts);
 
+// Datos para exportar las alertas
 registerExporter('alerts', async () => ({
   title: 'Alertas de stock',
   columns: [
@@ -473,14 +507,17 @@ registerExporter('alerts', async () => ({
   rows: loadedAlerts.length ? loadedAlerts : await apiFetch('/alerts')
 }));
 
+// Filtros de la auditoría
 const logFilters = { page: 1, q: '', action: '', from: '', to: '' };
 
+// Arma la consulta de la auditoría con los filtros
 function logQuery(extra = {}) {
   const params = new URLSearchParams({ page: logFilters.page, limit: 25, ...extra });
   ['q', 'action', 'from', 'to'].forEach(k => { if (logFilters[k]) params.set(k, logFilters[k]); });
   return `/users/logs?${params}`;
 }
 
+// Carga el registro de auditoría con páginas
 async function loadAdminLogs() {
   const tbody = document.getElementById('table-admin-logs-body');
   setTableLoading(tbody, 4, 5);
@@ -508,8 +545,10 @@ async function loadAdminLogs() {
     renderErrorRow(tbody, 4, err.message);
   }
 }
+// Se carga al abrir la pestaña de auditoría
 onSubTab('subpanel-admin-logs', loadAdminLogs);
 
+// Filtros de la auditoría
 document.getElementById('logs-search-input')?.addEventListener('input', debounce((e) => {
   logFilters.q = e.target.value.trim();
   logFilters.page = 1;
@@ -523,6 +562,7 @@ document.getElementById('logs-search-input')?.addEventListener('input', debounce
   });
 });
 
+// Datos para exportar la auditoría
 registerExporter('logs', async () => ({
   title: 'Historial de auditoría',
   columns: [
@@ -535,6 +575,7 @@ registerExporter('logs', async () => ({
   rows: (await apiFetch(logQuery({ page: 1, limit: 0 }))).items
 }));
 
+// Muestra la elección de local principal solo en modo un solo local
 function updateSettingsFormVisibility() {
   const single = document.querySelector('input[name="settings-mode"]:checked')?.value === 'single';
   const group = document.getElementById('settings-main-branch-group');
@@ -550,6 +591,7 @@ function updateSettingsFormVisibility() {
   }
 }
 
+// Carga la configuración del negocio en el formulario
 async function loadSettingsForm() {
   await loadSettings();
   const s = state.settings;
@@ -558,10 +600,12 @@ async function loadSettingsForm() {
   fillSelect(document.getElementById('settings-main-branch'), state.branches, { getLabel: branchLabel, value: s.mainBranchId || state.branches[0]?.id });
   updateSettingsFormVisibility();
 }
+// Se carga al abrir la pestaña de configuración
 onSubTab('subpanel-admin-settings', loadSettingsForm);
 
 document.querySelectorAll('input[name="settings-mode"]').forEach(r => r.addEventListener('change', updateSettingsFormVisibility));
 
+// Guarda la configuración del negocio
 document.getElementById('form-settings')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const single = document.querySelector('input[name="settings-mode"]:checked')?.value === 'single';

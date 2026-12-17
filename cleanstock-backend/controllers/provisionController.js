@@ -4,11 +4,14 @@ const { effectiveBranchId } = require('../services/settingsService');
 const stock = require('../services/stockService');
 const { toId, parsePagination, todayAsUTCDate } = require('../utils/format');
 
+// Devuelve la fecha como AAAA-MM-DD, o una raya si no hay
 const dateOnly = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '—');
+// Devuelve el nombre y apellido del usuario, o su usuario si no tiene
 const userName = (u) => (u && typeof u === 'object'
   ? ([u.firstName, u.lastName].filter(Boolean).join(' ') || u.username)
   : null);
 
+// Arma la provisión para mandarla a la pantalla
 const format = (p) => ({
   id: p._id.toString(),
   status: p.status,
@@ -40,6 +43,7 @@ const format = (p) => ({
   editedByName: userName(p.editedBy)
 });
 
+// Trae los datos relacionados de la provisión: productos, lotes, marca, sucursal, proveedor y usuarios
 const populateAll = (query) => query
   .populate('items.productId', 'name perishable')
   .populate('items.stockEntryId', 'quantity remaining')
@@ -50,20 +54,25 @@ const populateAll = (query) => query
   .populate('approvedBy', 'username firstName lastName')
   .populate('editedBy', 'username firstName lastName');
 
+// Si el producto vence y falta el lote o la fecha, devuelve el mensaje de error
 const lotError = (product, lotNumber, expirationDate) => (
   product.perishable !== false && !(lotNumber && expirationDate)
     ? `"${product.name}" tiene vencimiento: indicá el número de lote y la fecha de vencimiento.`
     : null
 );
 
+// Arma el texto con los productos de la provisión para la auditoría
 const itemsText = (items, productsById) => items
   .map(i => `${i.quantity} u. de "${productsById.get(String(i.productId))?.name || 'producto'}"${i.lotNumber ? ` (lote ${i.lotNumber})` : ''}`)
   .join(', ');
 
+// Lista las provisiones con filtros y páginas (el que no es Administrador ve solo su sucursal)
 const getProvisions = async (req, res) => {
   try {
     const filter = {};
+    // Filtro por estado
     if (['PENDIENTE', 'APROBADA'].includes(req.query.status)) filter.status = req.query.status;
+    // El Administrador ve todas (o la sucursal que elija); el resto, solo la suya
     if (req.user.role === 'Administrador') {
       if (req.query.branchId) filter.branchId = req.query.branchId;
     } else if (req.user.role === 'Proveedor') {
@@ -79,6 +88,7 @@ const getProvisions = async (req, res) => {
     const { page, limit, skip } = parsePagination(req.query, 15);
     const statusFilter = { ...filter };
     delete statusFilter.status;
+    // Trae la página, el total y cuántas pendientes hay
     const [rows, total, pending] = await Promise.all([
       populateAll(Provision.find(filter)).sort({ status: -1, createdAt: -1 }).skip(skip).limit(limit).lean(),
       Provision.countDocuments(filter),
@@ -90,9 +100,11 @@ const getProvisions = async (req, res) => {
   }
 };
 
+// Carga una provisión pendiente; todavía no toca el stock
 const createProvision = async (req, res) => {
   try {
     const { branchId, supplierId, notes } = req.body;
+    // Limpia los datos de cada producto
     const items = (req.body.items || []).map(i => ({
       productId: i.productId,
       quantity: parseInt(i.quantity, 10),
@@ -102,6 +114,7 @@ const createProvision = async (req, res) => {
     }));
 
     const brandIds = [...new Set(items.map(i => i.brandId).filter(Boolean).map(String))];
+    // Busca la sucursal, el proveedor, los productos y las marcas al mismo tiempo
     const [branch, supplier, products, brandCount] = await Promise.all([
       PhysicalSpace.findById(branchId).lean(),
       supplierId ? Supplier.findById(supplierId).lean() : null,
@@ -111,10 +124,12 @@ const createProvision = async (req, res) => {
     if (brandCount !== brandIds.length) return res.status(404).json({ message: 'Marca no encontrada' });
     if (!branch) return res.status(404).json({ message: 'Sucursal no encontrada' });
     if (supplierId && !supplier) return res.status(404).json({ message: 'Proveedor no encontrado' });
+    // Solo puede cargar provisiones para su sucursal
     if (!(await canAccessBranch(req.user, branchId))) {
       return res.status(403).json({ message: 'Solo podés cargar provisiones para tu sucursal' });
     }
     const productsById = new Map(products.map(p => [p._id.toString(), p]));
+    // Controla cada producto: que exista y que tenga lote y fecha si vence
     for (const item of items) {
       const product = productsById.get(String(item.productId));
       if (!product) return res.status(404).json({ message: 'Producto no encontrado' });
@@ -128,6 +143,7 @@ const createProvision = async (req, res) => {
       }
     }
 
+    // Guarda la provisión como PENDIENTE (todavía no suma stock)
     const provision = await Provision.create({
       branchId,
       supplierId: supplierId || null,
@@ -148,15 +164,18 @@ const createProvision = async (req, res) => {
   }
 };
 
+// Aprueba la provisión: crea los lotes, suma el stock y guarda los movimientos
 const approveProvision = async (req, res) => {
   try {
     const current = await Provision.findById(req.params.id).lean();
     if (!current) return res.status(404).json({ message: 'Provisión no encontrada' });
+    // Solo puede aprobar provisiones de su sucursal
     if (!(await canAccessBranch(req.user, current.branchId))) {
       return res.status(403).json({ message: 'Solo podés aprobar provisiones de tu sucursal' });
     }
 
     const provision = await Provision.findOneAndUpdate(
+      // La aprueba solo si sigue pendiente: si dos aprueban a la vez, uno solo lo logra
       { _id: current._id, status: 'PENDIENTE' },
       { $set: { status: 'APROBADA', approvedBy: req.user.id, approvedAt: new Date() } },
       { returnDocument: 'after' }
@@ -171,6 +190,7 @@ const approveProvision = async (req, res) => {
     const productsById = new Map(products.map(p => [p._id.toString(), p]));
 
     const links = {};
+    // Por cada producto: crea el lote, suma el stock y registra el movimiento
     for (const [index, item] of provision.items.entries()) {
       const lot = item.lotNumber
         ? await stock.createLot({
@@ -202,6 +222,7 @@ const approveProvision = async (req, res) => {
       links[`items.${index}.stockEntryId`] = lot?._id || null;
       links[`items.${index}.movementId`] = movement._id;
     }
+    // Guarda en la provisión qué lote y qué movimiento creó cada producto
     await Provision.updateOne({ _id: provision._id }, { $set: links });
 
     await ActivityLog.create({
@@ -216,16 +237,19 @@ const approveProvision = async (req, res) => {
   }
 };
 
+// Corrige una provisión; si ya estaba aprobada pide motivo y corrige también el stock
 const updateProvision = async (req, res) => {
   try {
     const provision = await Provision.findById(req.params.id).lean();
     if (!provision) return res.status(404).json({ message: 'Provisión no encontrada' });
+    // Solo puede modificar provisiones de su sucursal
     if (!(await canAccessBranch(req.user, provision.branchId))) {
       return res.status(403).json({ message: 'Solo podés modificar provisiones de tu sucursal' });
     }
 
     const { reason } = req.body;
     const approved = provision.status === 'APROBADA';
+    // Si ya estaba aprobada, el motivo es obligatorio
     if (approved && !reason) {
       return res.status(400).json({ message: 'La provisión ya ingresó al stock: indicá el motivo de la corrección.' });
     }
@@ -233,6 +257,7 @@ const updateProvision = async (req, res) => {
     const newSupplierId = req.body.supplierId !== undefined ? (req.body.supplierId || null) : toId(provision.supplierId);
     const newNotes = req.body.notes !== undefined ? (req.body.notes || null) : provision.notes;
     let supplier = null;
+    // Si cambia el proveedor, controla que exista
     if (newSupplierId) {
       supplier = await Supplier.findById(newSupplierId).lean();
       if (!supplier) return res.status(404).json({ message: 'Proveedor no encontrado' });
@@ -246,6 +271,7 @@ const updateProvision = async (req, res) => {
     const brandsById = new Map(brands.map(b => [b._id.toString(), b]));
     if (brandIdsSent.some(id => !brandsById.has(id))) return res.status(404).json({ message: 'Marca no encontrada' });
     const productsById = new Map(products.map(p => [p._id.toString(), p]));
+    // Los cambios tienen que ser de productos de esta provisión
     const editsById = new Map((req.body.items || []).map(i => [String(i.id), i]));
     for (const id of editsById.keys()) {
       if (!provision.items.some(i => i._id.toString() === id)) {
@@ -253,6 +279,7 @@ const updateProvision = async (req, res) => {
       }
     }
 
+    // Arma el plan: cómo queda cada producto después del cambio
     const plan = provision.items.map(item => {
       const edit = editsById.get(item._id.toString()) || {};
       return {
@@ -266,10 +293,12 @@ const updateProvision = async (req, res) => {
     });
 
     const lotsById = new Map();
+    // Si estaba aprobada, busca los lotes que creó
     if (approved) {
       const lotIds = provision.items.map(i => i.stockEntryId).filter(Boolean);
       (await StockEntry.find({ _id: { $in: lotIds } }).lean()).forEach(l => lotsById.set(l._id.toString(), l));
     }
+    // Controla cada cambio antes de tocar nada
     for (const step of plan) {
       if (!step.product) return res.status(404).json({ message: 'Producto no encontrado' });
       if (!step.newQty || step.newQty < 1) return res.status(400).json({ message: `La cantidad de "${step.product.name}" debe ser mayor a 0.` });
@@ -277,6 +306,7 @@ const updateProvision = async (req, res) => {
       if (err) return res.status(400).json({ message: err });
       step.delta = step.newQty - step.item.quantity;
       step.lot = step.item.stockEntryId ? lotsById.get(step.item.stockEntryId.toString()) : null;
+      // No se puede bajar la cantidad por debajo de lo que ya salió del lote
       if (approved && step.lot) {
         const used = step.lot.quantity - (step.lot.remaining ?? step.lot.quantity);
         if (step.newQty < used) {
@@ -285,11 +315,13 @@ const updateProvision = async (req, res) => {
       }
     }
 
+    // Si estaba aprobada, corrige el stock y los lotes; si algo falla, deshace todo
     if (approved) {
       const undo = [];
       const rollback = async () => { for (const fn of undo.reverse()) await fn(); };
       for (const step of plan) {
         const { item, delta, lot, newLot, newExp } = step;
+        // Si bajó la cantidad, resta stock
         if (delta < 0) {
           const ok = await stock.decreaseAvailableStock(provision.branchId, item.productId, -delta);
           if (!ok) {
@@ -299,10 +331,12 @@ const updateProvision = async (req, res) => {
           }
           undo.push(() => stock.increaseStock(provision.branchId, item.productId, -delta));
         } else if (delta > 0) {
+          // Si subió, suma stock
           await stock.increaseStock(provision.branchId, item.productId, delta);
           undo.push(() => stock.decreaseAvailableStock(provision.branchId, item.productId, delta));
         }
 
+        // Corrige el lote: cantidad, número, vencimiento y estado
         if (lot) {
           const expDate = newExp ? new Date(newExp) : null;
           const lotFilter = { _id: lot._id };
@@ -322,6 +356,7 @@ const updateProvision = async (req, res) => {
               status: newStatusExpr
             }
           }], { returnDocument: 'after', updatePipeline: true });
+          // Otro cambió el lote mientras tanto: deshace todo
           if (!updatedLot) {
             await rollback();
             return res.status(409).json({ message: `El lote de "${step.product.name}" cambió mientras se modificaba. Volvé a abrir la provisión e intentá de nuevo.` });
@@ -332,6 +367,7 @@ const updateProvision = async (req, res) => {
         }
       }
 
+      // Corrige también los movimientos que se habían registrado
       for (const step of plan) {
         if (!step.item.movementId) continue;
         await StockMovement.updateOne({ _id: step.item.movementId }, {
@@ -340,6 +376,7 @@ const updateProvision = async (req, res) => {
       }
     }
 
+    // Guarda los cambios en la provisión
     const set = { supplierId: newSupplierId, notes: newNotes, editedAt: new Date(), editedBy: req.user.id };
     plan.forEach((step, index) => {
       set[`items.${index}.quantity`] = step.newQty;
@@ -349,6 +386,7 @@ const updateProvision = async (req, res) => {
     });
     await Provision.updateOne({ _id: provision._id }, { $set: set });
 
+    // Arma el texto de los cambios para la auditoría
     const changes = [];
     for (const step of plan) {
       const name = step.product.name;
@@ -375,4 +413,5 @@ const updateProvision = async (req, res) => {
   }
 };
 
+// Exporta las funciones para usarlas en las rutas
 module.exports = { getProvisions, createProvision, approveProvision, updateProvision };

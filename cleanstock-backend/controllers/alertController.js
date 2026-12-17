@@ -2,22 +2,27 @@ const { BranchStock, Product, PhysicalSpace, ActivityLog, Order, StockEntry } = 
 const { toId, startOfDay, todayAsUTCDate, daysUntil } = require('../utils/format');
 const { effectiveBranchId } = require('../services/settingsService');
 
+// Devuelve el mínimo que vale para esa sucursal: el propio si tiene, si no el general del producto
 const effectiveMinFor = (item, prod) => (
   item.branchMinStock !== null && item.branchMinStock !== undefined
     ? item.branchMinStock
     : (prod?.minimumStock || 0)
 );
 
+// Arma el filtro de sucursal: el Administrador ve todas y el resto solo la suya (null si no tiene)
 const branchScope = async (user) => {
+  // Sin filtro: todas las sucursales
   if (user.role === 'Administrador') return {};
   const ownBranch = await effectiveBranchId(user);
   return ownBranch ? { branchId: ownBranch } : null;
 };
 
+// Arma la lista de productos con stock bajo (BAJO) o en cero (CRITICO)
 const buildStockAlerts = async (user) => {
   const scope = await branchScope(user);
   if (!scope) return [];
 
+  // Trae el stock con el producto, su categoría y la sucursal
   const allStock = await BranchStock.find(scope)
     .populate({
       path: 'productId',
@@ -26,6 +31,7 @@ const buildStockAlerts = async (user) => {
     .populate('branchId', 'name type')
     .lean();
 
+  // Se queda con los que están en el mínimo o por debajo y arma la alerta
   const branchAlerts = allStock
     .filter(item => {
       const prod = item.productId && typeof item.productId === 'object' ? item.productId : null;
@@ -53,13 +59,16 @@ const buildStockAlerts = async (user) => {
       };
     });
 
+  // El Administrador ve también los productos que nunca tuvieron stock
   const neverStocked = user.role === 'Administrador' ? await buildNeverStockedAlerts() : [];
 
   return [...branchAlerts, ...neverStocked]
     .sort((a, b) => a.currentQuantity - b.currentQuantity);
 };
 
+// Productos con mínimo que nunca tuvieron stock en ninguna sucursal (solo los ve el Administrador)
 const buildNeverStockedAlerts = async () => {
+  // Productos que alguna vez tuvieron stock
   const stockedIds = await BranchStock.distinct('productId');
   const products = await Product.find({ _id: { $nin: stockedIds }, minimumStock: { $gt: 0 } })
     .populate('categoryId', 'name')
@@ -81,6 +90,7 @@ const buildNeverStockedAlerts = async () => {
   }));
 };
 
+// Devuelve las alertas de stock bajo
 const getStockAlerts = async (req, res) => {
   try {
     res.json(await buildStockAlerts(req.user));
@@ -89,13 +99,16 @@ const getStockAlerts = async (req, res) => {
   }
 };
 
+// Arma la lista de lotes vencidos o que vencen en los próximos días (30 por defecto)
 const buildExpirationAlerts = async (user, days = 30) => {
   const scope = await branchScope(user);
   if (!scope) return [];
 
+  // Fecha límite: hoy más la cantidad de días
   const limitDate = todayAsUTCDate();
   limitDate.setUTCDate(limitDate.getUTCDate() + days + 1);
 
+  // Lotes con stock que vencen antes de la fecha límite (incluye los vencidos)
   const lots = await StockEntry.find({
     ...scope,
     branchId: scope.branchId || { $ne: null },
@@ -108,6 +121,7 @@ const buildExpirationAlerts = async (user, days = 30) => {
     .sort({ expirationDate: 1 })
     .lean();
 
+  // URGENTE si vence en 7 días o menos, VENCIDO si ya pasó
   return lots.map(l => {
     const daysLeft = daysUntil(l.expirationDate);
     return {
@@ -125,6 +139,7 @@ const buildExpirationAlerts = async (user, days = 30) => {
   });
 };
 
+// Devuelve los vencimientos, con la cantidad de días que pida la pantalla (de 0 a 365)
 const getExpirationAlerts = async (req, res) => {
   try {
     const days = Math.min(365, Math.max(0, parseInt(req.query.days, 10) || 30));
@@ -134,15 +149,18 @@ const getExpirationAlerts = async (req, res) => {
   }
 };
 
+// Junta en un resumen lo que cada rol tiene pendiente: stock bajo, vencimientos y pedidos para aprobar, recibir o despachar
 const getAlertSummary = async (req, res) => {
   try {
     const user = req.user;
+    // El Solicitante no ve alertas de stock
     const canSeeStock = ['Administrador', 'Usuario Responsable', 'Despachante'].includes(user.role);
 
     const [stockAlerts, expirations] = canSeeStock
       ? await Promise.all([buildStockAlerts(user), buildExpirationAlerts(user, 30)])
       : [[], []];
 
+    // Pedidos para aprobar: todos para el Administrador, los de su sucursal para el Responsable
     let pendingApprovals = 0;
     if (user.role === 'Administrador') {
       pendingApprovals = await Order.countDocuments({ status: 'PENDIENTE_VALIDACION' });
@@ -150,6 +168,7 @@ const getAlertSummary = async (req, res) => {
       pendingApprovals = await Order.countDocuments({ status: 'PENDIENTE_VALIDACION', fromBranchId: user.branchId });
     }
 
+    // Pedidos despachados que falta confirmar como recibidos
     let toReceive = 0;
     if (user.role === 'Solicitante') {
       toReceive = await Order.countDocuments({ status: 'DESPACHADO', solicitanteId: user.id });
@@ -159,11 +178,13 @@ const getAlertSummary = async (req, res) => {
       toReceive = await Order.countDocuments({ status: 'DESPACHADO' });
     }
 
+    // Pedidos para preparar (solo para el Despachante)
     let toDispatch = 0;
     if (user.role === 'Despachante') {
       toDispatch = await Order.countDocuments({ status: { $in: ['PENDIENTE', 'EN_PREPARACION'] } });
     }
 
+    // Arma la lista de avisos (hasta 5 de stock y 5 de vencimientos)
     const items = [];
     stockAlerts.slice(0, 5).forEach(a => items.push({
       kind: 'stock',
@@ -197,12 +218,14 @@ const getAlertSummary = async (req, res) => {
   }
 };
 
+// Calcula los indicadores del panel del Administrador
 const getKPIs = async (req, res) => {
   try {
     const allStock = await BranchStock.find()
       .populate('productId')
       .lean();
 
+    // Cuenta los productos en el mínimo o por debajo, en todas las sucursales
     const activeAlerts = allStock.filter(item => {
       const prod = item.productId && typeof item.productId === 'object' ? item.productId : null;
       return prod && item.quantity <= effectiveMinFor(item, prod);
@@ -210,6 +233,7 @@ const getKPIs = async (req, res) => {
 
     const criticalAlerts = allStock.filter(item => item.quantity === 0).length;
 
+    // Cuenta todo lo demás al mismo tiempo
     const [neverStocked, pendingApprovals, inTransitOrders, totalOrders, todayStockEntries, expirations] = await Promise.all([
       buildNeverStockedAlerts(),
       Order.countDocuments({ status: 'PENDIENTE_VALIDACION' }),
@@ -237,6 +261,7 @@ const getKPIs = async (req, res) => {
   }
 };
 
+// Guarda un stock mínimo propio de una sucursal para un producto (vacío vuelve al mínimo general)
 const setBranchMinStock = async (req, res) => {
   try {
     const { branchId, productId, branchMinStock } = req.body;
@@ -249,7 +274,9 @@ const setBranchMinStock = async (req, res) => {
       return res.status(404).json({ message: 'Producto o sucursal no encontrados' });
     }
 
+    // Si viene vacío, vuelve a usar el mínimo general del producto (null)
     const value = branchMinStock !== undefined && branchMinStock !== null && branchMinStock !== '' ? Number(branchMinStock) : null;
+    // Guarda el mínimo; si el producto no estaba en la sucursal, crea el registro en 0
     const stockRecord = await BranchStock.findOneAndUpdate(
       { branchId, productId },
       { $set: { branchMinStock: value }, $setOnInsert: { quantity: 0, reservedQuantity: 0 } },
@@ -268,6 +295,7 @@ const setBranchMinStock = async (req, res) => {
   }
 };
 
+// Exporta las funciones para usarlas en las rutas
 module.exports = {
   buildStockAlerts,
   getStockAlerts,

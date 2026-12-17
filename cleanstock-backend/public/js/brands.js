@@ -1,7 +1,9 @@
+// Pasa el nombre a minúscula, sin tildes ni símbolos (igual que en el servidor)
 const normalizeBrandText = (s) => String(s || '')
   .normalize('NFD').replace(/[̀-ͯ]/g, '')
   .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
+// Cuántas letras hay que cambiar para pasar de un nombre a otro
 function brandDistance(a, b) {
   const row = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
@@ -16,6 +18,7 @@ function brandDistance(a, b) {
   return row[b.length];
 }
 
+// Crea una marca: si ya existe usa esa; si hay una parecida, pregunta antes de crearla igual
 async function createBrandSafely(name) {
   const send = (force) => apiFetch('/inventory/brands', { method: 'POST', body: JSON.stringify({ name, force }) });
   try {
@@ -40,8 +43,10 @@ async function createBrandSafely(name) {
   }
 }
 
+// Cantidad máxima de marcas en el buscador
 const BRAND_PICKER_LIMIT = 8;
 
+// Buscador de marcas con opción de crear una nueva
 function createBrandPicker(host, { placeholder = 'Buscar marca...', onChange = null } = {}) {
   host.classList.add('select-search-container', 'brand-picker');
   host.innerHTML = `
@@ -137,7 +142,9 @@ function createBrandPicker(host, { placeholder = 'Buscar marca...', onChange = n
   };
 }
 
+// Buscador de marca del formulario de producto
 let productBrandPicker = null;
+// Elige una marca en el buscador del producto
 function setBrandPickerValue(brandId) {
   const host = document.getElementById('prod-brand-picker');
   if (!host) return;
@@ -145,10 +152,12 @@ function setBrandPickerValue(brandId) {
   productBrandPicker.set(brandId);
 }
 
+// Página, búsqueda y cantidad por página de la tabla de marcas
 let brandsPage = 1;
 let brandsSearch = '';
 const BRANDS_PER_PAGE = 10;
 
+// Carga las marcas
 async function loadBrandsPanel() {
   const tbody = document.getElementById('table-brands-body');
   setTableLoading(tbody, 3, 3);
@@ -161,6 +170,7 @@ async function loadBrandsPanel() {
   }
 }
 
+// Dibuja la tabla de marcas con la cantidad de productos de cada una
 function renderBrandsTable() {
   const tbody = document.getElementById('table-brands-body');
   const canManage = hasRole('Administrador', 'Usuario Responsable');
@@ -191,14 +201,17 @@ function renderBrandsTable() {
   });
 }
 
+// Búsqueda de marcas
 document.getElementById('brand-search')?.addEventListener('input', debounce((e) => {
   brandsSearch = e.target.value;
   brandsPage = 1;
   renderBrandsTable();
 }, 200));
 
+// Abre el formulario de marca (nueva o para renombrar)
 window.openBrandModal = (brandId = null) => {
   const brand = brandId ? state.brands.find(b => b.id === brandId) : null;
+  // Guarda la marca
   document.getElementById('form-brand').reset();
   document.getElementById('brand-id').value = brand?.id || '';
   document.getElementById('brand-name').value = brand?.name || '';
@@ -230,6 +243,7 @@ document.getElementById('form-brand')?.addEventListener('submit', async (e) => {
   }
 });
 
+// Elimina una marca después de confirmar
 window.deleteBrand = async (brandId) => {
   const brand = state.brands.find(b => b.id === brandId);
   if (!brand) return;

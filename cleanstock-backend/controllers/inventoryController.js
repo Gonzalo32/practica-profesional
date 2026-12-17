@@ -4,12 +4,14 @@ const { effectiveBranchId } = require('../services/settingsService');
 const stock = require('../services/stockService');
 const { toId, escapeRegex } = require('../utils/format');
 
+// Crea una categoría (avisa si el nombre ya existe)
 const createCategory = async (req, res) => {
   try {
     const { name, description } = req.body;
     const category = await Category.create({ name, description });
     res.status(201).json(category);
   } catch (error) {
+    // El nombre de la categoría ya existe
     if (error.code === 11000) {
       return res.status(400).json({ message: 'Ya existe una categoría con ese nombre.' });
     }
@@ -17,6 +19,7 @@ const createCategory = async (req, res) => {
   }
 };
 
+// Lista las categorías
 const getCategories = async (req, res) => {
   try {
     const categories = await Category.find().lean();
@@ -30,6 +33,7 @@ const getCategories = async (req, res) => {
   }
 };
 
+// Edita una categoría
 const updateCategory = async (req, res) => {
   try {
     const { id } = req.params;
@@ -49,9 +53,11 @@ const updateCategory = async (req, res) => {
   }
 };
 
+// Elimina una categoría solo si no tiene productos
 const deleteCategory = async (req, res) => {
   try {
     const { id } = req.params;
+    // Si tiene productos, no se puede eliminar
     const linkedProducts = await Product.countDocuments({ categoryId: id });
     if (linkedProducts > 0) {
       return res.status(400).json({ message: `No se puede eliminar la categoría porque tiene ${linkedProducts} producto(s) vinculado(s).` });
@@ -64,17 +70,21 @@ const deleteCategory = async (req, res) => {
   }
 };
 
+// Arma el mensaje cuando el producto ya existe (mismo código interno o mismo nombre y marca)
 const duplicateProductMessage = (error) => {
   const field = Object.keys(error.keyPattern || {})[0];
+  // Según qué campo se repitió
   if (field === 'sku') return 'Ya existe un producto con ese código interno.';
   return 'Ya existe un producto con ese nombre y esa marca.';
 };
 
+// Crea un producto controlando que la marca exista
 const createProduct = async (req, res) => {
   try {
     const { name, categoryId, description, minimumStock, sku, perishable, requiresApproval, brandId } = req.body;
     if (brandId && !(await Brand.exists({ _id: brandId }))) return res.status(404).json({ message: 'Marca no encontrada' });
 
+    // Si no dice si vence, se toma que vence
     const product = await Product.create({
       name,
       categoryId: categoryId || null,
@@ -101,6 +111,7 @@ const createProduct = async (req, res) => {
   }
 };
 
+// Arma el producto para mandarlo a la pantalla, con su categoría y su marca
 const formatProduct = (p) => ({
   id: p._id.toString(),
   _id: p._id.toString(),
@@ -120,9 +131,11 @@ const formatProduct = (p) => ({
   } : null
 });
 
+// Lista los productos; si viene una búsqueda, filtra por nombre, descripción o código
 const getProducts = async (req, res) => {
   try {
     const filter = {};
+    // Si buscan, filtra por nombre, descripción o código sin importar mayúsculas
     if (req.query.q) {
       const regex = new RegExp(escapeRegex(req.query.q), 'i');
       filter.$or = [{ name: regex }, { description: regex }, { sku: regex }];
@@ -140,6 +153,7 @@ const getProducts = async (req, res) => {
   }
 };
 
+// Edita un producto cambiando solo los datos que llegan
 const updateProduct = async (req, res) => {
   try {
     const { id } = req.params;
@@ -149,6 +163,7 @@ const updateProduct = async (req, res) => {
     const product = await Product.findById(id);
     if (!product) return res.status(404).json({ message: 'Producto no encontrado' });
 
+    // Cambia solo los datos que llegaron
     if (name) product.name = name;
     if (categoryId !== undefined) product.categoryId = categoryId || null;
     if (brandId !== undefined) product.brandId = brandId || null;
@@ -175,11 +190,13 @@ const updateProduct = async (req, res) => {
   }
 };
 
+// Registra un ingreso de stock: crea el lote, suma el stock y guarda el movimiento
 const registerStockEntry = async (req, res) => {
   try {
     const { productId, lotNumber, expirationDate, branchId, supplierId, brandId } = req.body;
     const quantity = parseInt(req.body.quantity, 10);
 
+    // Busca el producto, la sucursal, el proveedor y la marca al mismo tiempo
     const [prod, branch, supplier, brand] = await Promise.all([
       Product.findById(productId),
       PhysicalSpace.findById(branchId),
@@ -191,12 +208,14 @@ const registerStockEntry = async (req, res) => {
     if (supplierId && !supplier) return res.status(404).json({ message: 'Proveedor no encontrado' });
     if (brandId && !brand) return res.status(404).json({ message: 'Marca no encontrada' });
 
+    // Si el producto vence, el lote y la fecha son obligatorios
     if (prod.perishable !== false && !(lotNumber && expirationDate)) {
       return res.status(400).json({ message: `"${prod.name}" tiene vencimiento: indicá el número de lote y la fecha de vencimiento.` });
     }
     const hasLot = !!lotNumber;
     const effectiveExp = prod.perishable !== false ? expirationDate : (expirationDate || null);
 
+    // Si tiene lote, crea el lote
     const stockEntry = hasLot
       ? await stock.createLot({
         productId,
@@ -210,6 +229,7 @@ const registerStockEntry = async (req, res) => {
       })
       : null;
 
+    // Suma el stock en la sucursal y registra el movimiento
     const branchStock = await stock.increaseStock(branchId, productId, quantity);
 
     await stock.recordMovement({
@@ -237,8 +257,10 @@ const registerStockEntry = async (req, res) => {
   }
 };
 
+// Tipos de ingreso informal (sin orden de compra)
 const INFORMAL_ENTRY_TYPES = ['ENCONTRADO', 'DONACION', 'DEVOLUCION', 'EXCEDENTE', 'SIN_OC'];
 
+// Registra un ingreso informal: suma el stock y guarda el movimiento
 const registerInformalEntry = async (req, res) => {
   try {
     const { productId, branchId, entryType, description } = req.body;
@@ -251,6 +273,7 @@ const registerInformalEntry = async (req, res) => {
     if (!product) return res.status(404).json({ message: 'Producto no encontrado' });
     if (!informalBranch) return res.status(404).json({ message: 'Sucursal no encontrada' });
 
+    // Suma el stock (sin lote) y registra el movimiento
     const branchStock = await stock.increaseStock(branchId, productId, quantity);
 
     await stock.recordMovement({
@@ -281,13 +304,16 @@ const registerInformalEntry = async (req, res) => {
   }
 };
 
+// Tipos de egreso de stock
 const EXIT_TYPES = ['VENTA', 'CONSUMO', 'ROTURA', 'VENCIDO', 'OTRO'];
 
+// Registra un egreso de la propia sucursal: controla que el disponible alcance y descuenta de los lotes que vencen primero
 const registerExit = async (req, res) => {
   try {
     const { productId, branchId, exitType, description } = req.body;
     const quantity = parseInt(req.body.quantity, 10);
 
+    // Solo puede dar egresos de su sucursal
     if (!(await canAccessBranch(req.user, branchId))) {
       return res.status(403).json({ message: 'Solo podés registrar egresos de tu sucursal.' });
     }
@@ -299,6 +325,7 @@ const registerExit = async (req, res) => {
     if (!product) return res.status(404).json({ message: 'Producto no encontrado' });
     if (!branch) return res.status(404).json({ message: 'Sucursal no encontrada' });
 
+    // Resta solo si alcanza el disponible (lo reservado para pedidos no se toca)
     const updated = await stock.decreaseAvailableStock(branchId, productId, quantity);
     if (!updated) {
       return res.status(400).json({
@@ -306,6 +333,7 @@ const registerExit = async (req, res) => {
       });
     }
 
+    // Descuenta de los lotes que vencen primero (FEFO)
     const lots = await stock.consumeLots(branchId, productId, quantity);
     const lotText = lots.length ? ` Lotes: ${lots.map(l => `${l.lotNumber} (${l.quantity})`).join(', ')}.` : '';
 
@@ -338,14 +366,17 @@ const registerExit = async (req, res) => {
   }
 };
 
+// Lista los lotes con filtros (withStock=true trae solo los que tienen stock); el Administrador y el Despachante ven todas las sucursales
 const getLots = async (req, res) => {
   try {
+    // Arma el filtro con lo que venga en la URL
     const filter = { branchId: { $ne: null } };
     if (req.query.branchId) filter.branchId = req.query.branchId;
     if (req.query.productId) filter.productId = req.query.productId;
     if (req.query.status) filter.status = req.query.status;
     if (req.query.withStock === 'true') filter.remaining = { $gt: 0 };
 
+    // El resto ve solo los lotes de su sucursal
     if (!['Administrador', 'Despachante'].includes(req.user.role)) {
       const ownBranch = await effectiveBranchId(req.user);
       if (!ownBranch) return res.json([]);
@@ -357,6 +388,7 @@ const getLots = async (req, res) => {
       .populate('branchId', 'name')
       .populate('supplierId', 'name')
       .populate('brandId', 'name')
+      // Del que vence primero al último
       .sort({ expirationDate: 1 })
       .limit(1000)
       .lean();
@@ -382,6 +414,7 @@ const getLots = async (req, res) => {
   }
 };
 
+// Exporta los tipos y las funciones de inventario
 module.exports = {
   INFORMAL_ENTRY_TYPES,
   EXIT_TYPES,

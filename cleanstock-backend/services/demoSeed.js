@@ -1,27 +1,35 @@
 const { Product, Order } = require('../models');
 const { markExpiredLots } = require('./stockService');
 
+// Usuario administrador con el que se cargan los datos
 const ADMIN_USER = 'admin@cleanstock.com';
 
+// Devuelve la fecha de dentro de tantos días (AAAA-MM-DD), para los vencimientos
 const daysFromNow = (days) => {
   const d = new Date();
   d.setDate(d.getDate() + days);
   return d.toISOString().slice(0, 10);
 };
 
+// La base está vacía si no tiene productos ni pedidos
 const isDatabaseEmpty = async () => !(await Product.exists({})) && !(await Order.exists({}));
 
+// Carga los datos de demostración usando la propia API, así pasan por los mismos controles que en la app
 const seedDemo = async (app, password) => {
+  // Sin clave no puede iniciar sesión
   if (!password) throw new Error('Falta ADMIN_INITIAL_PASSWORD en el .env');
+  // Solo carga datos en una base vacía
   if (!(await isDatabaseEmpty())) {
     throw new Error('La base ya tiene productos o pedidos. Los datos de demostración solo se cargan en una base vacía.');
   }
 
+  // Levanta el servidor en un puerto libre para llamarse a sí mismo
   const server = await new Promise(resolve => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
   const base = `http://127.0.0.1:${server.address().port}/api`;
 
+  // Hace una petición a la API con el token; si falla, corta con el error
   const call = async (token, method, path, body) => {
     const res = await fetch(base + path, {
       method,
@@ -33,26 +41,31 @@ const seedDemo = async (app, password) => {
     return data;
   };
   const idOf = (doc) => doc.id || doc._id;
+  // Inicia sesión y devuelve el token
   const login = async (username) => (await call(null, 'POST', '/auth/login', { username, password })).token;
 
   try {
     let admin;
     try {
+      // Entra como Administrador
       admin = await login(ADMIN_USER);
     } catch {
       throw new Error(`No se pudo ingresar como ${ADMIN_USER} con ADMIN_INITIAL_PASSWORD. Corré "npm run seed:admin" y volvé a intentar.`);
     }
 
+    // Sucursales
     const branch = async (name, type, address) => idOf(await call(admin, 'POST', '/branches', { name, type, address }));
     const central = await branch('Depósito Central', 'dependencia', 'Av. San Martín 1200');
     const norte = await branch('Sucursal Norte', 'sucursal', 'Belgrano 450');
     const sur = await branch('Sucursal Sur', 'sucursal', 'Mitre 980');
 
+    // Categorías
     const category = async (name) => idOf(await call(admin, 'POST', '/inventory/categories', { name }));
     const limpieza = await category('Limpieza');
     const higiene = await category('Higiene personal');
     const descartables = await category('Descartables');
 
+    // Marcas
     const brand = async (name) => idOf(await call(admin, 'POST', '/inventory/brands', { name, force: true }));
     const b = {
       ayudin: await brand('Ayudín'),
@@ -63,6 +76,7 @@ const seedDemo = async (app, password) => {
       cleanPro: await brand('CleanPro')
     };
 
+    // Productos
     const product = async (name, categoryId, minimumStock, sku, perishable = true, brandId = null) =>
       idOf(await call(admin, 'POST', '/inventory/products', { name, categoryId, minimumStock, sku, perishable, brandId }));
     const p = {
@@ -77,6 +91,7 @@ const seedDemo = async (app, password) => {
       trapo: await product('Trapo de piso', limpieza, 8, 'LIM-004', false)
     };
 
+    // Proveedores
     const quimica = idOf(await call(admin, 'POST', '/suppliers', {
       name: 'Química del Sur SA', cuit: '30-71234567-8', contactName: 'Laura Gómez', phone: '011 4555-1200',
       email: 'ventas@quimicadelsur.example', productIds: [p.lavandina, p.detergente, p.desinfectante, p.alcoholGel, p.jabon]
@@ -86,6 +101,7 @@ const seedDemo = async (app, password) => {
       email: 'pedidos@papeleraandina.example', productIds: [p.papel, p.bolsas, p.guantes, p.trapo]
     }));
 
+    // Usuarios de cada rol
     const user = (username, role, extra) => call(admin, 'POST', '/users', { username, password, role, ...extra });
     await user('responsable@cleanstock.com', 'Usuario Responsable', { physicalSpaceId: central, firstName: 'Carla', lastName: 'Méndez' });
     await user('norte@cleanstock.com', 'Solicitante', { physicalSpaceId: norte, firstName: 'Diego', lastName: 'Sosa' });
@@ -93,16 +109,19 @@ const seedDemo = async (app, password) => {
     await user('despachante@cleanstock.com', 'Despachante', { physicalSpaceId: central, firstName: 'Nicolás', lastName: 'Acosta' });
     await user('proveedor@cleanstock.com', 'Proveedor', { supplierId: quimica, firstName: 'Laura', lastName: 'Gómez' });
 
+    // Inicia sesión con cada usuario para actuar como él
     const responsable = await login('responsable@cleanstock.com');
     const solNorte = await login('norte@cleanstock.com');
     const solSur = await login('sur@cleanstock.com');
     const despachante = await login('despachante@cleanstock.com');
 
+    // Marca de cada producto
     const brandOf = {
       [p.lavandina]: b.ayudin, [p.detergente]: b.magistral, [p.desinfectante]: b.lysoform,
       [p.alcoholGel]: b.cleanPro, [p.jabon]: b.dove, [p.papel]: b.elite, [p.bolsas]: b.cleanPro, [p.guantes]: b.cleanPro
     };
 
+    // Ingresos de stock en el Depósito Central (con lote si vence)
     const entry = (productId, quantity, lotNumber, days, supplierId, brandId = brandOf[productId]) => call(responsable, 'POST', '/inventory/stock', {
       productId, branchId: central, quantity, supplierId, brandId,
       ...(lotNumber ? { lotNumber, expirationDate: daysFromNow(days) } : {})
@@ -112,13 +131,16 @@ const seedDemo = async (app, password) => {
     await entry(p.detergente, 60, 'DET-2702', 300, quimica);
     await entry(p.desinfectante, 8, 'DES-2610', 20, quimica);
     await entry(p.alcoholGel, 40, 'ALC-2701', 180, quimica);
+    // Lote ya vencido, para que aparezca en Vencimientos
     await entry(p.alcoholGel, 6, 'ALC-2510', -10, quimica);
     await entry(p.jabon, 35, 'JAB-2703', 200, quimica);
     await entry(p.papel, 120, null, 0, papelera);
     await entry(p.bolsas, 90, null, 0, papelera);
     await entry(p.guantes, 3, null, 0, papelera);
+    // Marca como VENCIDO el lote vencido
     await markExpiredLots();
 
+    // Provisiones: una aprobada y dos pendientes
     const lotItem = (productId, quantity, lotNumber, days, brandId = brandOf[productId]) =>
       ({ productId, quantity, lotNumber, expirationDate: daysFromNow(days), brandId });
     const provision = async (supplierId, notes, items) => idOf(await call(responsable, 'POST', '/inventory/provisions', {
@@ -139,10 +161,12 @@ const seedDemo = async (app, password) => {
       { productId: p.bolsas, quantity: 50, brandId: b.cleanPro }
     ]);
 
+    // Pedidos en distintos estados
     const order = async (token, toBranchId, items, notes) =>
       (await call(token, 'POST', '/orders', { fromBranchId: central, toBranchId, items, notes })).order;
     const status = (token, id, value) => call(token, 'PUT', `/orders/${id}/status`, { status: value });
 
+    // Pedido entregado
     const entregado = await order(solNorte, norte, [
       { productId: p.lavandina, quantity: 20 }, { productId: p.papel, quantity: 40 }, { productId: p.jabon, quantity: 12 }
     ], 'Reposición semanal');
@@ -150,19 +174,24 @@ const seedDemo = async (app, password) => {
     await status(despachante, entregado.id, 'DESPACHADO');
     await status(solNorte, entregado.id, 'ENTREGADO');
 
+    // Pedido despachado (en camino)
     const enCamino = await order(solSur, sur, [{ productId: p.detergente, quantity: 10 }, { productId: p.bolsas, quantity: 20 }], 'Pedido quincenal');
     await status(despachante, enCamino.id, 'EN_PREPARACION');
     await status(despachante, enCamino.id, 'DESPACHADO');
 
+    // Pedido en preparación y otro pendiente
     const preparando = await order(solNorte, norte, [{ productId: p.alcoholGel, quantity: 8 }], null);
     await status(despachante, preparando.id, 'EN_PREPARACION');
     await order(solSur, sur, [{ productId: p.papel, quantity: 30 }, { productId: p.jabon, quantity: 6 }], 'Urgente para el fin de semana');
 
+    // Pedido de 60 unidades: pasa el límite de 50 y queda en Revisión
     await order(solNorte, norte, [{ productId: p.bolsas, quantity: 60 }], 'Evento de fin de mes');
 
+    // Pedido rechazado
     const rechazado = await order(solSur, sur, [{ productId: p.lavandina, quantity: 10 }], 'Pedido duplicado');
     await status(admin, rechazado.id, 'RECHAZADO');
 
+    // Un egreso por venta
     await call(admin, 'POST', '/inventory/exit', {
       productId: p.papel, branchId: norte, quantity: 6, exitType: 'VENTA', description: 'Venta mostrador'
     });
@@ -170,9 +199,11 @@ const seedDemo = async (app, password) => {
     return {
       users: ['admin@cleanstock.com', 'responsable@cleanstock.com', 'norte@cleanstock.com', 'sur@cleanstock.com', 'despachante@cleanstock.com', 'proveedor@cleanstock.com']
     };
+  // Pase lo que pase, apaga el servidor temporal
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
 };
 
+// Exporta las funciones de demostración
 module.exports = { seedDemo, isDatabaseEmpty };
