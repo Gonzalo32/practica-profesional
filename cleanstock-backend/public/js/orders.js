@@ -1,7 +1,9 @@
+// Pedidos cargados, filtros y cantidad por página
 let loadedSolicitanteOrders = [];
 const solicitanteFilters = { search: '', status: 'PENDIENTE', page: 1 };
 const ORDERS_PER_PAGE = 10;
 
+// Carga los pedidos (el servidor ya filtra según el rol)
 async function loadSolicitanteOrders() {
   const tbody = document.getElementById('table-solicitante-orders-body');
   if (!loadedSolicitanteOrders.length) setTableLoading(tbody, 7);
@@ -18,6 +20,7 @@ async function loadSolicitanteOrders() {
   }
 }
 
+// Filtra por búsqueda y estado
 function filteredSolicitanteOrders() {
   const q = solicitanteFilters.search;
   return loadedSolicitanteOrders.filter(o => {
@@ -35,6 +38,7 @@ function filteredSolicitanteOrders() {
   });
 }
 
+// Quién ve el botón de confirmar recepción (el servidor lo vuelve a controlar)
 function canConfirmReception(order) {
   if (order.status !== 'DESPACHADO') return false;
   if (hasRole('Administrador')) return true;
@@ -45,31 +49,45 @@ function canConfirmReception(order) {
   return false;
 }
 
+// Quién ve el botón de preparar
 function canPrepareOrder(order) {
   return ['PENDIENTE', 'EN_PREPARACION'].includes(order.status) && hasRole('Administrador', 'Despachante');
 }
 
+// El Administrador o el Responsable de la sucursal de origen
 function canReviewOrder(order) {
   if (hasRole('Administrador')) return true;
   return hasRole('Usuario Responsable') && !!state.user.branchId
     && String(order.fromBranchId) === String(state.user.branchId);
 }
 
+// Quién ve el botón de aprobar
 function canApproveOrder(order) {
   return order.status === 'PENDIENTE_VALIDACION' && canReviewOrder(order);
 }
 
+// Quién ve el botón de rechazar
 function canRejectOrder(order) {
   if (hasRole('Administrador')) return ['PENDIENTE_VALIDACION', 'PENDIENTE', 'EN_PREPARACION'].includes(order.status);
   return order.status === 'PENDIENTE_VALIDACION' && canReviewOrder(order);
 }
 
+// Quién ve el botón de editar
 function canEditOrder(order) {
   if (!['PENDIENTE_VALIDACION', 'PENDIENTE'].includes(order.status)) return false;
   if (hasRole('Administrador', 'Usuario Responsable')) return true;
   return String(order.solicitanteId) === String(state.user.id);
 }
 
+// Quién ve el tacho: el Administrador, quien hizo el pedido o el Responsable de la sucursal que lo pidió
+function canDeleteOrder(order) {
+  if (!['PENDIENTE_VALIDACION', 'PENDIENTE'].includes(order.status)) return false;
+  if (hasRole('Administrador')) return true;
+  if (hasRole('Usuario Responsable')) return !!state.user.branchId && String(order.toBranchId) === String(state.user.branchId);
+  return String(order.solicitanteId) === String(state.user.id);
+}
+
+// Muestra el detalle de un pedido
 window.openViewOrderModal = (orderId) => {
   const order = loadedSolicitanteOrders.find(o => o.id === orderId);
   if (!order) return;
@@ -97,6 +115,7 @@ window.openViewOrderModal = (orderId) => {
   openModal('modal-view-order');
 };
 
+// Cancela un pedido después de confirmar
 window.cancelOrder = async (orderId) => {
   const order = loadedSolicitanteOrders.find(o => o.id === orderId);
   const ok = await confirmDialog({
@@ -116,6 +135,7 @@ window.cancelOrder = async (orderId) => {
   }
 };
 
+// Resumen de los productos, con lo enviado si fue menos de lo pedido
 function itemsSummaryHtml(order) {
   return (order.OrderItems || []).map(i => {
     const sent = i.dispatchedQuantity !== null && i.dispatchedQuantity !== undefined && i.dispatchedQuantity !== i.quantity
@@ -125,6 +145,7 @@ function itemsSummaryHtml(order) {
   }).join(', ') || 'Sin ítems';
 }
 
+// Dibuja la tabla de pedidos con los botones que corresponden a cada rol
 function renderSolicitanteOrdersTable() {
   const tbody = document.getElementById('table-solicitante-orders-body');
   const pageData = paginate(filteredSolicitanteOrders(), solicitanteFilters.page, ORDERS_PER_PAGE);
@@ -149,6 +170,7 @@ function renderSolicitanteOrdersTable() {
             ${canRejectOrder(order) ? `<button class="btn btn-danger-soft btn-sm" onclick="rejectOrderFromPedidos('${order.id}')">Rechazar</button>` : ''}
             <button class="btn-icon" title="Ver pedido" onclick="openViewOrderModal('${order.id}')">${ICON_VIEW}</button>
             ${canEditOrder(order) ? `<button class="btn-icon" title="Modificar pedido" onclick="openEditOrderModal('${order.id}')">${ICON_EDIT}</button>` : ''}
+            ${canDeleteOrder(order) ? `<button class="btn-icon btn-icon-danger" title="Eliminar pedido" onclick="deleteOrderFromPedidos('${order.id}')">${ICON_DELETE}</button>` : ''}
           </div>
         </td>
       </tr>`).join('');
@@ -160,6 +182,7 @@ function renderSolicitanteOrdersTable() {
   });
 }
 
+// Aprueba un pedido desde esta pantalla
 window.approveOrderFromPedidos = async (orderId) => {
   const order = loadedSolicitanteOrders.find(o => o.id === orderId);
   const ok = await confirmDialog({
@@ -178,6 +201,7 @@ window.approveOrderFromPedidos = async (orderId) => {
   }
 };
 
+// Rechaza un pedido desde esta pantalla
 window.rejectOrderFromPedidos = async (orderId) => {
   const order = loadedSolicitanteOrders.find(o => o.id === orderId);
   const ok = await confirmDialog({
@@ -197,8 +221,31 @@ window.rejectOrderFromPedidos = async (orderId) => {
   }
 };
 
+// Elimina el pedido de la base (no queda guardado) y libera el stock reservado
+window.deleteOrderFromPedidos = async (orderId) => {
+  const order = loadedSolicitanteOrders.find(o => o.id === orderId);
+  const ok = await confirmDialog({
+    title: 'Eliminar pedido',
+    message: `¿Eliminar el pedido ${order ? formatOrderCode(order) : ''}? Se borrará del sistema y se liberará el stock reservado en la sucursal de origen. Esta acción no se puede deshacer.`,
+    confirmText: 'Eliminar pedido',
+    danger: true
+  });
+  if (!ok) return;
+  try {
+    // Pide al servidor borrar el pedido
+    await apiFetch(`/orders/${orderId}`, { method: 'DELETE' });
+    showToast('Pedido eliminado y reserva liberada.', 'success');
+    loadSolicitanteOrders();
+    refreshNotifications();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
+
+// Pedido que se está preparando
 let preparingOrder = null;
 
+// Abre la preparación: muestra los lotes de cada producto y completa las cantidades por FEFO
 window.openPrepareOrderModal = async (orderId) => {
   const order = loadedSolicitanteOrders.find(o => o.id === orderId);
   if (!order) return;
@@ -216,6 +263,7 @@ window.openPrepareOrderModal = async (orderId) => {
 
   try {
     const branchId = order.fromBranchId;
+    // Trae los lotes con stock de la sucursal de origen (ordenados por vencimiento) y el stock total
     const [lots, stockRows] = branchId
       ? await Promise.all([
           apiFetch(`/inventory/lots?branchId=${encodeURIComponent(branchId)}&withStock=true`).catch(() => []),
@@ -223,6 +271,7 @@ window.openPrepareOrderModal = async (orderId) => {
         ])
       : [[], []];
 
+    // Agrupa los lotes por producto
     const lotsByProduct = new Map();
     for (const lot of lots) {
       const pid = String(lot.productId);
@@ -240,6 +289,7 @@ window.openPrepareOrderModal = async (orderId) => {
       const totalBranchQty = stockByProduct.get(prodId)?.quantity ?? Math.max(inLots, requested);
       const withoutLotQty = Math.max(0, totalBranchQty - inLots);
 
+      // Completa solo: toma del primer lote lo que pueda, después del siguiente, hasta llegar a lo pedido (FEFO)
       let remainingToAutoFill = requested;
       const variantRows = [];
 
@@ -257,6 +307,7 @@ window.openPrepareOrderModal = async (orderId) => {
         });
       }
 
+      // Si hay stock sin lote, agrega una fila "Sin lote"
       if (withoutLotQty > 0 || !variantRows.length) {
         const inStock = withoutLotQty || requested;
         const autoSend = Math.min(inStock, remainingToAutoFill);
@@ -322,6 +373,7 @@ window.openPrepareOrderModal = async (orderId) => {
   }
 };
 
+// Recalcula los totales de cada producto al cambiar una cantidad
 function updatePrepareOrderTotals(changedInput = null) {
   const cards = document.querySelectorAll('#prepare-order-items-container .prepare-product-card');
   cards.forEach(card => {
@@ -352,11 +404,13 @@ function updatePrepareOrderTotals(changedInput = null) {
   });
 }
 
+// Recalcula al escribir
 document.getElementById('prepare-order-items-container')?.addEventListener('input', (e) => {
   const input = e.target.closest('.prepare-variant-qty');
   if (input) updatePrepareOrderTotals(input);
 });
 
+// Botones + y - de cada lote
 document.getElementById('prepare-order-items-container')?.addEventListener('click', (e) => {
   const btn = e.target.closest('.prepare-step-btn');
   if (!btn) return;
@@ -369,6 +423,7 @@ document.getElementById('prepare-order-items-container')?.addEventListener('clic
   updatePrepareOrderTotals(input);
 });
 
+// Manda la preparación al servidor
 document.getElementById('form-prepare-order')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!preparingOrder) return;
@@ -377,6 +432,7 @@ document.getElementById('form-prepare-order')?.addEventListener('submit', async 
   const itemsPayload = [];
   let grandTotal = 0;
 
+  // Junta los lotes y cantidades de cada producto, sin pasar lo pedido
   for (const card of cards) {
     const productId = card.dataset.productId;
     const requested = Number(card.dataset.requested) || 0;
@@ -394,6 +450,7 @@ document.getElementById('form-prepare-order')?.addEventListener('submit', async 
     itemsPayload.push({ productId, variants });
   }
 
+  // Tiene que enviar al menos una unidad
   if (grandTotal <= 0) {
     return showToast('Seleccioná al menos 1 unidad para enviar.', 'error');
   }
@@ -405,6 +462,7 @@ document.getElementById('form-prepare-order')?.addEventListener('submit', async 
   }
 
   try {
+    // Manda los lotes elegidos; el servidor vuelve a controlar todo y deja el pedido Despachado
     await apiFetch(`/orders/${preparingOrder.id}/prepare`, {
       method: 'POST',
       body: JSON.stringify({ items: itemsPayload })
@@ -428,12 +486,14 @@ document.getElementById('form-prepare-order')?.addEventListener('submit', async 
   }
 });
 
+// Búsqueda de pedidos
 document.getElementById('solicitante-search-orders')?.addEventListener('input', debounce((e) => {
   solicitanteFilters.search = e.target.value.toLowerCase().trim();
   solicitanteFilters.page = 1;
   renderSolicitanteOrdersTable();
 }, 200));
 
+// Pestañas de estado
 document.querySelectorAll('#orders-status-tabs .order-tab').forEach(tab => {
   tab.addEventListener('click', () => {
     document.querySelectorAll('#orders-status-tabs .order-tab').forEach(t => t.classList.remove('active'));
@@ -444,12 +504,14 @@ document.querySelectorAll('#orders-status-tabs .order-tab').forEach(tab => {
   });
 });
 
+// Filtro de estado
 document.getElementById('solicitante-filter-status')?.addEventListener('change', (e) => {
   solicitanteFilters.status = e.target.value;
   solicitanteFilters.page = 1;
   renderSolicitanteOrdersTable();
 });
 
+// Datos para exportar los pedidos
 registerExporter('orders', async () => ({
   title: 'Pedidos',
   columns: [
@@ -464,6 +526,7 @@ registerExporter('orders', async () => ({
   rows: filteredSolicitanteOrders()
 }));
 
+// Confirma la recepción: el pedido pasa a Entregado y el stock se mueve de origen a destino
 window.markOrderEntregado = async (orderId) => {
   const order = [...loadedSolicitanteOrders, ...(window.loadedDeliveries || [])].find(o => o.id === orderId);
   const ok = await confirmDialog({
@@ -486,15 +549,18 @@ window.markOrderEntregado = async (orderId) => {
   }
 };
 
+// Carrito del pedido nuevo o en edición
 let draftOrderItems = [];
 
 let editingOrder = null;
 
+// Disponible de cada sucursal guardado en memoria
 const branchAvailableCache = new Map();
 let orderOriginAvailable = new Map();
 let orderOriginRequest = 0;
 let renderOrderProductDropdown = () => {};
 
+// Pide al servidor el disponible de cada producto en una sucursal
 async function fetchBranchAvailableMap(branchId) {
   const rows = await apiFetch(`/branches/${branchId}/available`);
   const map = new Map(rows.map(r => [String(r.productId), r.available]));
@@ -502,6 +568,7 @@ async function fetchBranchAvailableMap(branchId) {
   return map;
 }
 
+// Carga de antemano el disponible de todas las sucursales
 async function preloadBranchesStock() {
   if (!state.branches?.length) return;
   await Promise.all(
@@ -509,6 +576,7 @@ async function preloadBranchesStock() {
   );
 }
 
+// Al editar, suma al disponible lo que ya tiene reservado este mismo pedido
 function buildEffectiveOriginMap(baseMap) {
   const map = new Map(baseMap || []);
   for (const item of editingOrder?.OrderItems || []) {
@@ -518,12 +586,14 @@ function buildEffectiveOriginMap(baseMap) {
   return map;
 }
 
+// Cuánto se puede agregar todavía: el disponible menos lo que ya está en el carrito
 function getRemainingAvailable(productId) {
   const totalAvail = orderOriginAvailable.get(String(productId)) || 0;
   const inCart = draftOrderItems.find(i => String(i.productId) === String(productId))?.quantity || 0;
   return Math.max(0, totalAvail - inCart);
 }
 
+// Prepara el formulario para crear o para editar un pedido
 function setOrderModalMode(order) {
   editingOrder = order;
   document.getElementById('order-modal-title').textContent = order ? `Modificar pedido ${formatOrderCode(order)}` : 'Crear Nuevo Pedido de Insumos';
@@ -537,6 +607,7 @@ function setOrderModalMode(order) {
   document.getElementById('order-modal-to-branch').disabled = !!order || lockToOwnBranch;
 }
 
+// Abre el formulario de pedido nuevo
 async function openCreateOrderModal() {
   setOrderModalMode(null);
   document.getElementById('order-modal-notes').value = '';
@@ -563,8 +634,10 @@ async function openCreateOrderModal() {
   }
   preloadBranchesStock();
 }
+// Botón de pedido nuevo
 document.getElementById('btn-open-create-order-modal')?.addEventListener('click', openCreateOrderModal);
 
+// Abre el formulario con los productos del pedido para editarlo
 window.openEditOrderModal = async (orderId) => {
   const order = loadedSolicitanteOrders.find(o => o.id === orderId);
   if (!order) return;
@@ -589,6 +662,7 @@ window.openEditOrderModal = async (orderId) => {
   await loadOrderOriginStock({ focusSearch: false });
 };
 
+// Llena el buscador con los productos que tienen disponible en el origen
 function fillOrderProducts({ keepDropdown = false } = {}) {
   const hiddenInput = document.getElementById('order-modal-product-select');
   const searchInput = document.getElementById('order-modal-product-search');
@@ -628,6 +702,7 @@ function fillOrderProducts({ keepDropdown = false } = {}) {
   }
 }
 
+// Buscador de productos del pedido
 function setupOrderProductSearch() {
   const searchInput = document.getElementById('order-modal-product-search');
   const hiddenInput = document.getElementById('order-modal-product-select');
@@ -790,6 +865,7 @@ function setupOrderProductSearch() {
 
 setupOrderProductSearch();
 
+// Carga el disponible de la sucursal de origen elegida
 async function loadOrderOriginStock({ focusSearch = true } = {}) {
   const branchId = document.getElementById('order-modal-from-branch').value;
   const searchInput = document.getElementById('order-modal-product-search');
@@ -846,6 +922,7 @@ async function loadOrderOriginStock({ focusSearch = true } = {}) {
   }
 }
 
+// Saca del carrito los productos que no tienen disponible en el origen nuevo
 function pruneUnavailableDraftItems() {
   const removed = draftOrderItems.filter(i => (orderOriginAvailable.get(String(i.productId)) || 0) <= 0);
   if (removed.length) {
@@ -855,6 +932,7 @@ function pruneUnavailableDraftItems() {
   }
 }
 
+// Muestra cuánto hay disponible del producto elegido
 function showOrderAvailability() {
   const hint = document.getElementById('order-modal-available');
   if (!hint) return;
@@ -865,9 +943,11 @@ function showOrderAvailability() {
     ? `Disponible en el origen: ${Math.max(0, available - inList)} u.${inList ? ` (de ${available} totales, ya agregaste ${inList})` : ''}`
     : '';
 }
+// Actualiza el disponible al cambiar producto o sucursal de origen
 document.getElementById('order-modal-product-select')?.addEventListener('change', showOrderAvailability);
 document.getElementById('order-modal-from-branch')?.addEventListener('change', () => loadOrderOriginStock({ focusSearch: true }));
 
+// Agrega el producto al carrito sin pasar el disponible
 function addOrderItemFromPicker() {
   const productSelect = document.getElementById('order-modal-product-select');
   const searchInput = document.getElementById('order-modal-product-search');
@@ -909,6 +989,7 @@ function addOrderItemFromPicker() {
   }
 }
 
+// Agrega con el botón o con Enter
 document.getElementById('btn-order-modal-add-item')?.addEventListener('click', addOrderItemFromPicker);
 
 document.getElementById('order-modal-product-qty')?.addEventListener('keydown', (e) => {
@@ -918,6 +999,7 @@ document.getElementById('order-modal-product-qty')?.addEventListener('keydown', 
   }
 });
 
+// Dibuja una lista de productos de un formulario (la usan pedidos, ingresos y egresos)
 function renderDraftItems(tbodyId, countId, items, removeFn, emptyText, extraCols = () => '') {
   const tbody = document.getElementById(tbodyId);
   const count = document.getElementById(countId);
@@ -938,6 +1020,7 @@ function renderDraftItems(tbodyId, countId, items, removeFn, emptyText, extraCol
     </tr>`).join('');
 }
 
+// Dibuja el carrito del pedido
 function renderOrderModalItemsTable() {
   const tbody = document.getElementById('table-order-modal-items-body');
   const count = document.getElementById('order-modal-items-count');
@@ -970,6 +1053,7 @@ function renderOrderModalItemsTable() {
   }).join('');
 }
 
+// Suma o resta una unidad en el carrito sin pasar el disponible
 window.stepOrderModalItemQty = (index, delta) => {
   const item = draftOrderItems[index];
   if (!item) return;
@@ -988,12 +1072,14 @@ window.stepOrderModalItemQty = (index, delta) => {
   showOrderAvailability();
 };
 
+// Saca un producto del carrito
 window.removeOrderModalItem = (index) => {
   draftOrderItems.splice(index, 1);
   renderOrderModalItemsTable();
   showOrderAvailability();
 };
 
+// Crea o modifica el pedido en el servidor
 document.getElementById('form-create-order-modal')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const fromBranchId = document.getElementById('order-modal-from-branch').value;
@@ -1047,6 +1133,7 @@ document.getElementById('form-create-order-modal')?.addEventListener('submit', a
   }
 });
 
+// Muestra el historial del pedido: quién hizo cada cambio y cuándo
 window.openTimelineModal = async (orderId) => {
   const order = [...loadedSolicitanteOrders, ...(window.loadedDispatchOrders || []), ...(window.loadedDeliveries || [])].find(o => o.id === orderId);
   document.getElementById('modal-order-id-label').textContent = order ? formatOrderCode(order) : orderId.substring(0, 8);

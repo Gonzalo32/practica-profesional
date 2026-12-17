@@ -3,6 +3,7 @@ const stock = require('../services/stockService');
 const { toId, formatOrderCode, parsePagination } = require('../utils/format');
 const { effectiveBranchId } = require('../services/settingsService');
 
+// Junta en un solo renglón los productos repetidos del pedido
 const mergeItems = (items) => {
   const merged = new Map();
   for (const item of items) {
@@ -12,34 +13,43 @@ const mergeItems = (items) => {
   return [...merged.entries()].map(([productId, quantity]) => ({ productId, quantity }));
 };
 
+// Si un renglón pasa esta cantidad, el pedido va a Revisión
 const VALIDATION_THRESHOLD = 50;
 
+// Crea el pedido y reserva el stock en origen; si algo falla, devuelve las reservas
 const createOrder = async (req, res) => {
+  // Guarda lo que se va reservando, para devolverlo si algo falla
   const reserved = [];
   try {
     const { fromBranchId, toBranchId, notes } = req.body;
     const items = mergeItems(req.body.items);
 
+    // Origen y destino no pueden ser la misma sucursal
     if (fromBranchId && toBranchId && String(fromBranchId) === String(toBranchId)) {
       return res.status(400).json({ message: 'La sucursal de origen y la de destino no pueden ser la misma.' });
     }
 
+    // Busca los productos y las dos sucursales al mismo tiempo
     const [products, fromBranch, toBranch] = await Promise.all([
       Product.find({ _id: { $in: items.map(i => i.productId) } }).lean(),
       fromBranchId ? PhysicalSpace.findById(fromBranchId).lean() : null,
       toBranchId ? PhysicalSpace.findById(toBranchId).lean() : null
     ]);
+    // Si falta algún producto, alguno no existe
     if (products.length !== items.length) {
       return res.status(400).json({ message: 'Uno o más productos del pedido no existen.' });
     }
     const productById = (id) => products.find(p => String(p._id) === String(id));
     const productName = (id) => productById(id)?.name || 'Producto';
 
+    // Va a Revisión si un renglón pasa de 50 o si algún producto requiere aprobación
     const requiresValidation = items.some(item => item.quantity > VALIDATION_THRESHOLD || !!productById(item.productId)?.requiresApproval);
 
+    // Reserva el stock de cada producto en la sucursal de origen
     if (fromBranchId) {
       for (const item of items) {
         const ok = await stock.reserveStock(fromBranchId, item.productId, item.quantity);
+        // No alcanzó el disponible: busca cuánto había para armar el mensaje y corta
         if (!ok) {
           const record = await BranchStock.findOne({ branchId: fromBranchId, productId: item.productId }).lean();
           const total = record ? record.quantity : 0;
@@ -52,6 +62,7 @@ const createOrder = async (req, res) => {
       }
     }
 
+    // Datos del pedido nuevo
     const orderPayload = {
       solicitanteId: req.user.id,
       status: requiresValidation ? 'PENDIENTE_VALIDACION' : 'PENDIENTE',
@@ -61,11 +72,13 @@ const createOrder = async (req, res) => {
       notes: notes || null
     };
 
+    // Pide el próximo número de pedido
     let number = await nextSequence('order');
     let order;
     try {
       order = await Order.create({ ...orderPayload, number });
     } catch (err) {
+      // Si el número ya estaba usado, sincroniza el contador con el último pedido y vuelve a intentar
       if (err && err.code === 11000) {
         const lastOrder = await Order.findOne({ number: { $type: 'number' } }).sort({ number: -1 }).select('number').lean();
         const syncedSeq = (lastOrder?.number || 0) + 1;
@@ -81,6 +94,7 @@ const createOrder = async (req, res) => {
       ? ` (${fromBranch.name} → ${toBranch.name})`
       : fromBranch ? ` (${fromBranch.name})` : toBranch ? ` (${toBranch.name})` : '';
 
+    // Guarda los renglones del pedido y lo registra en la auditoría
     await Promise.all([
       OrderItem.insertMany(items.map(item => ({
         orderId: order._id,
@@ -100,6 +114,7 @@ const createOrder = async (req, res) => {
       order: { ...order.toObject(), id: order._id.toString(), code: formatOrderCode(order) }
     });
   } catch (error) {
+    // Algo falló: devuelve todo lo que se había reservado
     for (const item of reserved) {
       await stock.releaseReservation(req.body.fromBranchId, item.productId, item.quantity).catch(() => {});
     }
@@ -110,7 +125,9 @@ const createOrder = async (req, res) => {
   }
 };
 
+// Arma el pedido para mandarlo a la pantalla, con sucursales, solicitante y productos
 const formatOrder = (o, items) => {
+  // Si vienen con populate, arma los datos de las sucursales y del solicitante
   const fromObj = o.fromBranchId && typeof o.fromBranchId === 'object' ? { id: o.fromBranchId._id.toString(), name: o.fromBranchId.name, type: o.fromBranchId.type } : null;
   const toObj = o.toBranchId && typeof o.toBranchId === 'object' ? { id: o.toBranchId._id.toString(), name: o.toBranchId.name, type: o.toBranchId.type } : null;
   const solObj = o.solicitanteId && typeof o.solicitanteId === 'object' ? {
@@ -159,13 +176,16 @@ const formatOrder = (o, items) => {
   };
 };
 
+// Lista los pedidos según el rol: el Solicitante los suyos, el Responsable los de su sucursal
 const getOrders = async (req, res) => {
   try {
     const query = {};
     const andConditions = [];
 
+    // El Solicitante ve solo sus pedidos
     if (req.user.role === 'Solicitante') {
       query.solicitanteId = req.user.id;
+    // El Responsable ve los que salen o llegan a su sucursal y los que hizo él
     } else if (req.user.role === 'Usuario Responsable') {
       const ownBranch = await effectiveBranchId(req.user);
       if (ownBranch) {
@@ -181,11 +201,13 @@ const getOrders = async (req, res) => {
       }
     }
 
+    // Filtro por estado (pueden venir varios separados por coma)
     if (req.query.status) {
       const statuses = String(req.query.status).split(',').map(s => s.trim()).filter(Boolean);
       query.status = statuses.length > 1 ? { $in: statuses } : statuses[0];
     }
 
+    // Filtro por sucursal, de origen o de destino
     if (req.query.branchId) {
       andConditions.push({
         $or: [
@@ -197,12 +219,14 @@ const getOrders = async (req, res) => {
     if (req.query.toBranchId) {
       query.toBranchId = req.query.toBranchId;
     }
+    // Junta las condiciones en la consulta
     if (andConditions.length === 1) {
       Object.assign(query, andConditions[0]);
     } else if (andConditions.length > 1) {
       query.$and = andConditions;
     }
 
+    // Si piden página, devuelve el listado en páginas de 20
     const paginated = req.query.page !== undefined;
     const { page, limit, skip } = parsePagination(req.query, 20);
 
@@ -218,6 +242,7 @@ const getOrders = async (req, res) => {
       paginated ? Order.countDocuments(query) : null
     ]);
 
+    // Trae los renglones de todos los pedidos de una sola vez y los agrupa por pedido
     const allItems = await OrderItem.find({ orderId: { $in: rawOrders.map(o => o._id) } })
       .populate('productId', 'name')
       .lean();
@@ -239,27 +264,32 @@ const getOrders = async (req, res) => {
   }
 };
 
+// Puede aprobar el Administrador o el Responsable de la sucursal de origen
 const canReviewOrder = (order, user) => user.role === 'Administrador' || (
   user.role === 'Usuario Responsable'
   && !!user.branchId
   && String(order.fromBranchId) === String(user.branchId)
 );
 
+// Aprueba un pedido en Revisión y lo pasa a Pendiente
 const approveOrder = async (req, res) => {
   try {
     const { orderId } = req.params;
 
     const current = await Order.findById(orderId).lean();
     if (!current) return res.status(404).json({ message: 'Orden no encontrada' });
+    // Solo el Administrador o el Responsable de la sucursal de origen
     if (!canReviewOrder(current, req.user)) {
       return res.status(403).json({ message: 'Solo el administrador o el responsable de la sucursal de origen pueden aprobar este pedido.' });
     }
 
     const order = await Order.findOneAndUpdate(
+      // Solo cambia si sigue en Revisión: si dos aprueban a la vez, uno solo lo logra
       { _id: orderId, status: 'PENDIENTE_VALIDACION' },
       { $set: { status: 'PENDIENTE', validatorId: req.user.id } },
       { returnDocument: 'after' }
     );
+    // No se cambió: o no existe o no estaba en Revisión
     if (!order) {
       const exists = await Order.exists({ _id: orderId });
       return exists
@@ -280,15 +310,19 @@ const approveOrder = async (req, res) => {
   }
 };
 
+// Decide si ese usuario puede pasar el pedido a ese estado, según su rol y el estado actual
 const canTransition = (order, status, user) => {
   const current = order.status;
   const role = user.role;
+  // Empezar a preparar: desde Pendiente, Despachante o Administrador
   if (status === 'EN_PREPARACION') {
     return current === 'PENDIENTE' && ['Despachante', 'Administrador'].includes(role);
   }
+  // Despachar: desde Pendiente o En preparación, Despachante o Administrador
   if (status === 'DESPACHADO') {
     return ['PENDIENTE', 'EN_PREPARACION'].includes(current) && ['Despachante', 'Administrador'].includes(role);
   }
+  // Confirmar la entrega: solo si está Despachado, el Administrador, quien lo pidió o el Responsable de destino
   if (status === 'ENTREGADO') {
     if (current !== 'DESPACHADO') return false;
     if (role === 'Administrador') return true;
@@ -298,29 +332,36 @@ const canTransition = (order, status, user) => {
     }
     return false;
   }
+  // Rechazar: el Administrador hasta En preparación; el Responsable solo en Revisión y si es de su sucursal
   if (status === 'RECHAZADO') {
     if (role === 'Administrador') return ['PENDIENTE_VALIDACION', 'PENDIENTE', 'EN_PREPARACION'].includes(current);
     return current === 'PENDIENTE_VALIDACION' && canReviewOrder(order, user);
   }
+  // Cancelar: los mismos que pueden editar
   if (status === 'CANCELADO') {
     return canEditOrder(order, user);
   }
   return false;
 };
 
+// Estados en los que el pedido todavía se puede editar o cancelar
 const EDITABLE_STATUSES = ['PENDIENTE_VALIDACION', 'PENDIENTE'];
+// Puede editar quien hizo el pedido, un Responsable o el Administrador, mientras está en Revisión o Pendiente
 const canEditOrder = (order, user) => EDITABLE_STATUSES.includes(order.status) && (
   user.role === 'Administrador'
   || user.role === 'Usuario Responsable'
   || String(order.solicitanteId) === String(user.id)
 );
 
+// Edita los productos del pedido y ajusta las reservas; si algo falla, deshace lo hecho
 const updateOrder = async (req, res) => {
+  // Guarda las reservas nuevas, para devolverlas si algo falla
   const applied = [];
   try {
     const { orderId } = req.params;
     const current = await Order.findById(orderId).lean();
     if (!current) return res.status(404).json({ message: 'Orden no encontrada' });
+    // Si no se puede editar, explica por qué
     if (!canEditOrder(current, req.user)) {
       return res.status(400).json({ message: EDITABLE_STATUSES.includes(current.status)
         ? 'Solo quien hizo el pedido o el administrador pueden modificarlo.'
@@ -335,6 +376,7 @@ const updateOrder = async (req, res) => {
     const productById = (id) => products.find(p => String(p._id) === String(id));
     const productName = (id) => productById(id)?.name || 'Producto';
 
+    // Compara las cantidades viejas con las nuevas para saber cuánto cambió cada producto
     const before = await OrderItem.find({ orderId }).lean();
     const oldQty = new Map(before.map(i => [String(i.productId), i.quantity]));
     const newQty = new Map(items.map(i => [String(i.productId), i.quantity]));
@@ -342,6 +384,7 @@ const updateOrder = async (req, res) => {
       .map(productId => ({ productId, delta: (newQty.get(productId) || 0) - (oldQty.get(productId) || 0) }))
       .filter(d => d.delta !== 0);
 
+    // Reserva lo que se agregó; si no alcanza, corta
     if (current.fromBranchId) {
       for (const d of deltas.filter(x => x.delta > 0)) {
         const ok = await stock.reserveStock(current.fromBranchId, d.productId, d.delta);
@@ -356,9 +399,11 @@ const updateOrder = async (req, res) => {
       }
     }
 
+    // Vuelve a decidir si necesita Revisión con las cantidades nuevas
     const requiresValidation = items.some(item => item.quantity > VALIDATION_THRESHOLD || !!productById(item.productId)?.requiresApproval);
     const newStatus = requiresValidation ? 'PENDIENTE_VALIDACION' : 'PENDIENTE';
     const order = await Order.findOneAndUpdate(
+      // Solo guarda si el estado no cambió mientras tanto (por ejemplo, si no lo empezaron a preparar)
       { _id: orderId, status: current.status },
       { $set: { status: newStatus, requiresValidation, ...(req.body.notes !== undefined ? { notes: req.body.notes || null } : {}) } },
       { returnDocument: 'after' }
@@ -369,14 +414,17 @@ const updateOrder = async (req, res) => {
       throw err;
     }
 
+    // Libera la reserva de lo que se sacó
     if (current.fromBranchId) {
       for (const d of deltas.filter(x => x.delta < 0)) {
         await stock.releaseReservation(current.fromBranchId, d.productId, -d.delta);
       }
     }
+    // Reemplaza los renglones por los nuevos
     await OrderItem.deleteMany({ orderId });
     await OrderItem.insertMany(items.map(item => ({ orderId, productId: item.productId, quantity: item.quantity })));
 
+    // Arma el texto de los cambios para la auditoría
     const changes = deltas.map(d => {
       const from = oldQty.get(d.productId) || 0;
       const to = newQty.get(d.productId) || 0;
@@ -396,6 +444,7 @@ const updateOrder = async (req, res) => {
 
     res.json({ message: 'Pedido modificado', changes, order: { ...order.toObject(), id: order._id.toString(), code: formatOrderCode(order) } });
   } catch (error) {
+    // Algo falló: devuelve las reservas nuevas
     const fromBranchId = (await Order.findById(req.params.orderId).select('fromBranchId').lean().catch(() => null))?.fromBranchId;
     for (const d of applied) {
       if (fromBranchId) await stock.releaseReservation(fromBranchId, d.productId, d.delta).catch(() => {});
@@ -407,11 +456,13 @@ const updateOrder = async (req, res) => {
   }
 };
 
+// Prepara el pedido con los lotes elegidos y lo deja Despachado (el stock se descuenta al entregar)
 const prepareOrder = async (req, res) => {
   try {
     const { orderId } = req.params;
     const current = await Order.findById(orderId).lean();
     if (!current) return res.status(404).json({ message: 'Orden no encontrada' });
+    // Solo se preparan pedidos Pendientes o En preparación
     if (!['PENDIENTE', 'EN_PREPARACION'].includes(current.status)) {
       return res.status(400).json({ message: 'Solo se pueden preparar pedidos que están en estado Pendiente.' });
     }
@@ -421,11 +472,13 @@ const prepareOrder = async (req, res) => {
       return res.status(400).json({ message: 'El pedido no tiene artículos.' });
     }
 
+    // Ordena por producto los lotes que eligió el despachante
     const inputByProduct = new Map();
     for (const item of req.body.items || []) {
       inputByProduct.set(String(item.productId), Array.isArray(item.variants) ? item.variants : []);
     }
 
+    // Busca todos los lotes elegidos, solo de la sucursal de origen
     const allLotIds = [];
     for (const variants of inputByProduct.values()) {
       for (const v of variants) {
@@ -440,6 +493,7 @@ const prepareOrder = async (req, res) => {
     const updates = [];
     let grandTotalDispatched = 0;
 
+    // Revisa cada producto del pedido
     for (const orderItem of orderItems) {
       const prodId = String(orderItem.productId?._id || orderItem.productId);
       const prodName = orderItem.productId?.name || 'Artículo';
@@ -454,6 +508,7 @@ const prepareOrder = async (req, res) => {
         const qty = parseInt(v.quantity, 10) || 0;
         if (qty <= 0) continue;
         const lotKey = v.lotId ? String(v.lotId) : '__NO_LOT__';
+        // No se puede elegir dos veces el mismo lote
         if (seenLots.has(lotKey)) {
           return res.status(400).json({ message: `Hay una variante repetida en "${prodName}".` });
         }
@@ -461,9 +516,11 @@ const prepareOrder = async (req, res) => {
 
         if (v.lotId) {
           const lot = lotsById.get(String(v.lotId));
+          // El lote tiene que ser de ese producto y de la sucursal de origen
           if (!lot || String(lot.productId) !== prodId) {
             return res.status(400).json({ message: `El lote indicado para "${prodName}" no pertenece a la sucursal de origen.` });
           }
+          // No se puede sacar más de lo que le queda al lote
           if (qty > (lot.remaining || 0)) {
             return res.status(400).json({ message: `El lote ${lot.lotNumber} de "${prodName}" tiene ${lot.remaining || 0} u. disponibles; no se pueden enviar ${qty}.` });
           }
@@ -476,6 +533,7 @@ const prepareOrder = async (req, res) => {
             quantity: qty
           });
         } else {
+          // Sin lote (productos que no vencen)
           preparedVariants.push({
             lotId: null,
             lotNumber: null,
@@ -488,6 +546,7 @@ const prepareOrder = async (req, res) => {
         totalForProduct += qty;
       }
 
+      // No se puede enviar más de lo pedido (sí menos)
       if (totalForProduct > requestedQty) {
         return res.status(400).json({
           message: `No se pueden enviar más unidades de "${prodName}" (${totalForProduct}) que las solicitadas (${requestedQty}).`
@@ -505,12 +564,14 @@ const prepareOrder = async (req, res) => {
       });
     }
 
+    // Tiene que enviar al menos una unidad
     if (grandTotalDispatched <= 0) {
       return res.status(400).json({ message: 'Seleccioná al menos 1 unidad para enviar en el pedido.' });
     }
 
     const order = await Order.findOneAndUpdate(
       { _id: orderId, status: current.status },
+      // Lo pasa a Despachado solo si nadie lo cambió mientras tanto
       { $set: { status: 'DESPACHADO' } },
       { returnDocument: 'after' }
     );
@@ -518,12 +579,14 @@ const prepareOrder = async (req, res) => {
       return res.status(409).json({ message: 'El pedido fue modificado por otro usuario. Actualizá la pantalla.' });
     }
 
+    // Guarda lo enviado y los lotes de cada producto
     for (const u of updates) {
       await OrderItem.updateOne(
         { _id: u.orderItem._id },
         { $set: { dispatchedQuantity: u.dispatchedQuantity, preparedVariants: u.preparedVariants } }
       );
       const unfulfilled = u.requestedQty - u.dispatchedQuantity;
+      // Si se envió menos de lo pedido, libera la reserva de lo que no se envió
       if (unfulfilled > 0 && current.fromBranchId) {
         await stock.releaseReservation(current.fromBranchId, u.prodId, unfulfilled);
       }
@@ -551,6 +614,7 @@ const prepareOrder = async (req, res) => {
   }
 };
 
+// Cambia el estado: al rechazar o cancelar libera la reserva, al entregar mueve el stock de origen a destino
 const updateOrderStatus = async (req, res) => {
   try {
     const { orderId } = req.params;
@@ -559,6 +623,7 @@ const updateOrderStatus = async (req, res) => {
     const current = await Order.findById(orderId);
     if (!current) return res.status(404).json({ message: 'Orden no encontrada' });
 
+    // Controla que ese rol pueda hacer ese cambio desde el estado actual
     if (!canTransition(current, status, req.user)) {
       return res.status(400).json({
         message: `Transición de estado inválida de ${current.status} a ${status} para el rol ${req.user.role}`
@@ -566,6 +631,7 @@ const updateOrderStatus = async (req, res) => {
     }
 
     const order = await Order.findOneAndUpdate(
+      // Cambia el estado solo si nadie lo cambió mientras tanto
       { _id: orderId, status: current.status },
       { $set: { status } },
       { returnDocument: 'after' }
@@ -591,9 +657,11 @@ const updateOrderStatus = async (req, res) => {
     const fromName = fromSpace ? fromSpace.name : 'Central';
     const toName = toSpace ? toSpace.name : 'General';
 
+    // Rechazado o cancelado: libera la reserva en origen
     if (['RECHAZADO', 'CANCELADO'].includes(status) && order.fromBranchId) {
       for (const item of orderItems) {
         if (!item.productId) continue;
+        // Si ya se preparó, libera lo enviado; si no, lo pedido
         const reservedToRelease = item.dispatchedQuantity !== null && item.dispatchedQuantity !== undefined
           ? item.dispatchedQuantity
           : item.quantity;
@@ -610,6 +678,7 @@ const updateOrderStatus = async (req, res) => {
     }
 
     const discrepancies = [];
+    // Entregado: mueve el stock de origen a destino
     if (status === 'ENTREGADO' && (order.fromBranchId || order.toBranchId)) {
       for (const item of orderItems) {
         if (!item.productId) continue;
@@ -621,6 +690,7 @@ const updateOrderStatus = async (req, res) => {
         if (qty <= 0) continue;
         let movedLots = [];
 
+        // En origen: descuenta el stock reservado y los lotes elegidos
         if (order.fromBranchId) {
           const { missing } = await stock.consumeReservedStock(order.fromBranchId, prodId, qty);
           movedLots = await stock.consumePreparedVariants(order.fromBranchId, prodId, item.preparedVariants, qty);
@@ -636,6 +706,7 @@ const updateOrderStatus = async (req, res) => {
             userId: req.user.id
           });
 
+          // Si en origen había menos de lo enviado, lo registra como discrepancia
           if (missing > 0) {
             discrepancies.push({ productName, missing });
             await stock.recordMovement({
@@ -656,6 +727,7 @@ const updateOrderStatus = async (req, res) => {
           }
         }
 
+        // En destino: suma el stock y crea los mismos lotes
         if (order.toBranchId) {
           await stock.increaseStock(order.toBranchId, prodId, qty);
           for (const lot of movedLots) {
@@ -692,15 +764,18 @@ const updateOrderStatus = async (req, res) => {
   }
 };
 
+// Devuelve el historial de cambios del pedido (el Solicitante solo de los suyos)
 const getOrderHistory = async (req, res) => {
   try {
     const { orderId } = req.params;
 
+    // El Solicitante solo puede ver el historial de sus pedidos
     if (req.user.role === 'Solicitante') {
       const own = await Order.exists({ _id: orderId, solicitanteId: req.user.id });
       if (!own) return res.status(403).json({ message: 'Solo podés ver el historial de tus pedidos.' });
     }
 
+    // Trae los registros de auditoría del pedido, del más viejo al más nuevo
     const history = await ActivityLog.find({ orderId })
       .populate('userId', 'username role firstName lastName')
       .sort({ createdAt: 1 })
@@ -727,6 +802,60 @@ const getOrderHistory = async (req, res) => {
   }
 };
 
+// Elimina el pedido de la base (borrado real) y libera la reserva; solo mientras está en Revisión o Pendiente
+const deleteOrder = async (req, res) => {
+  try {
+    const { orderId } = req.params;
+    const current = await Order.findById(orderId);
+    if (!current) return res.status(404).json({ message: 'Orden no encontrada' });
+
+    // Controla que ese usuario pueda eliminarlo (el Responsable, solo los pedidos de su sucursal)
+    if (!canDeleteOrder(current, req.user)) {
+      return res.status(403).json({ message: 'Solo se pueden eliminar pedidos en Revisión o Pendientes, y el Responsable solo los de su sucursal' });
+    }
+
+    // Lo borra solo si el estado no cambió mientras tanto (por ejemplo, si no lo empezaron a preparar)
+    const order = await Order.findOneAndDelete({ _id: orderId, status: current.status });
+    if (!order) {
+      return res.status(409).json({ message: 'El pedido cambió mientras se eliminaba (puede que ya se esté preparando). Actualizá la pantalla.' });
+    }
+
+    const code = formatOrderCode(order);
+    const orderItems = await OrderItem.find({ orderId }).populate('productId', 'name').lean();
+
+    // Libera lo reservado de cada renglón en la sucursal de origen
+    if (order.fromBranchId) {
+      for (const item of orderItems) {
+        if (!item.productId || item.quantity <= 0) continue;
+        await stock.releaseReservation(order.fromBranchId, item.productId._id, item.quantity);
+      }
+    }
+    // Borra los renglones del pedido
+    await OrderItem.deleteMany({ orderId });
+
+    // Deja registro en la auditoría, aunque el pedido ya no exista
+    const detalle = orderItems.filter(i => i.productId).map(i => `${i.quantity} u. de "${i.productId.name}"`).join(', ');
+    await ActivityLog.create({
+      userId: req.user.id,
+      action: 'DELETE_ORDER',
+      details: `Usuario ${req.user.username} (${req.user.role}) eliminó el pedido ${code}${detalle ? `: ${detalle}` : ''}. Se liberó la reserva.`
+    });
+
+    res.json({ message: `Pedido ${code} eliminado y reserva liberada` });
+  } catch (error) {
+    res.status(500).json({ message: 'Error eliminando el pedido', error: error.message });
+  }
+};
+
+// Puede eliminar: el Administrador, quien hizo el pedido, o el Responsable de la sucursal que lo pidió (destino); solo en Revisión o Pendiente
+const canDeleteOrder = (order, user) => {
+  if (!EDITABLE_STATUSES.includes(order.status)) return false;
+  if (user.role === 'Administrador') return true;
+  if (user.role === 'Usuario Responsable') return !!user.branchId && String(order.toBranchId) === String(user.branchId);
+  return String(order.solicitanteId) === String(user.id);
+};
+
+// Exporta las funciones de pedidos para usarlas en las rutas
 module.exports = {
   createOrder,
   getOrders,
@@ -734,5 +863,6 @@ module.exports = {
   updateOrder,
   prepareOrder,
   updateOrderStatus,
+  deleteOrder,
   getOrderHistory
 };

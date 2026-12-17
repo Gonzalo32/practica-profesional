@@ -1,5 +1,6 @@
 const { mongoose } = require('../config/database');
 
+// De qué lote salió cada parte del renglón al preparar
 const preparedVariantSchema = new mongoose.Schema({
   lotId: { type: mongoose.Schema.Types.ObjectId, ref: 'StockEntry', default: null },
   lotNumber: { type: String, default: null },
@@ -9,6 +10,7 @@ const preparedVariantSchema = new mongoose.Schema({
   quantity: { type: Number, required: true, min: 1 }
 }, { _id: false });
 
+// Un renglón del pedido: producto y cantidad
 const orderItemSchema = new mongoose.Schema({
   orderId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -20,8 +22,11 @@ const orderItemSchema = new mongoose.Schema({
     ref: 'Product',
     required: true
   },
+  // Cantidad pedida
   quantity: { type: Number, required: true, min: 1 },
+  // Cantidad que se envió (puede ser menos que la pedida)
   dispatchedQuantity: { type: Number, default: null, min: 0 },
+  // Lotes elegidos al preparar
   preparedVariants: { type: [preparedVariantSchema], default: [] }
 }, {
   timestamps: true,
@@ -29,6 +34,7 @@ const orderItemSchema = new mongoose.Schema({
   toObject: { virtuals: true }
 });
 
+// Crea el modelo (si ya existía, lo reutiliza)
 const OrderItem = mongoose.models.OrderItem || mongoose.model('OrderItem', orderItemSchema);
 
 module.exports = OrderItem;

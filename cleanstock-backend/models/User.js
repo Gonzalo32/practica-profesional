@@ -1,5 +1,6 @@
 const { mongoose } = require('../config/database');
 
+// Usuario del sistema
 const userSchema = new mongoose.Schema({
   username: {
     type: String,
@@ -16,18 +17,22 @@ const userSchema = new mongoose.Schema({
   birthDate: { type: String, default: null },
   address: { type: String, default: null },
   zipCode: { type: String, default: null },
+  // La contraseña encriptada con bcrypt (nunca la real)
   passwordHash: { type: String, required: true },
+  // Rol del usuario; Proveedor existe pero no se usa
   role: {
     type: String,
     enum: ['Administrador', 'Solicitante', 'Despachante', 'Usuario Responsable', 'Proveedor'],
     default: 'Solicitante'
   },
+  // false si se dio de baja: no puede iniciar sesión
   isActive: { type: Boolean, default: true },
   supplierId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Supplier',
     default: null
   },
+  // Sucursal del usuario (en el token va como branchId)
   physicalSpaceId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'PhysicalSpace',
@@ -39,6 +44,7 @@ const userSchema = new mongoose.Schema({
   toObject: { virtuals: true }
 });
 
+// Crea el modelo (si ya existía, lo reutiliza)
 const User = mongoose.models.User || mongoose.model('User', userSchema);
 
 module.exports = User;

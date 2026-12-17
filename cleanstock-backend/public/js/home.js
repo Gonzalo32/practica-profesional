@@ -1,3 +1,4 @@
+// Saludo según la hora del día
 function greeting() {
   const hour = new Date().getHours();
   if (hour < 12) return 'Buenos días';
@@ -5,6 +6,7 @@ function greeting() {
   return 'Buenas noches';
 }
 
+// Carga la pantalla de inicio con los datos del usuario
 async function loadHomePanel() {
   const name = state.user?.firstName || getUserDisplayName(state.user);
   document.getElementById('home-greeting').textContent = `${greeting()}, ${name}`;
@@ -53,6 +55,7 @@ async function loadHomePanel() {
   }
 }
 
+// Accesos rápidos del inicio
 document.getElementById('home-btn-sale')?.addEventListener('click', () => openQuickSale());
 document.getElementById('home-btn-entry')?.addEventListener('click', () => openCreateStockEntryModal());
 document.getElementById('home-btn-low')?.addEventListener('click', () => {
@@ -62,9 +65,11 @@ document.getElementById('home-btn-low')?.addEventListener('click', () => {
 document.getElementById('home-btn-exp')?.addEventListener('click', () => goToPanel('panel-expirations'));
 document.getElementById('btn-open-quick-sale')?.addEventListener('click', () => openQuickSale());
 
+// Venta rápida: el stock disponible y el carrito
 let quickSaleStock = [];
 let quickSaleCart = [];
 
+// Abre la venta rápida en la sucursal del usuario
 async function openQuickSale() {
   await ensureBaseData();
   const branches = operableBranches();
@@ -81,6 +86,7 @@ async function openQuickSale() {
   await loadQuickSaleStock();
 }
 
+// Carga los productos con stock disponible de la sucursal
 async function loadQuickSaleStock() {
   const results = document.getElementById('quick-sale-results');
   results.innerHTML = '<p class="empty-text">Cargando productos...</p>';
@@ -93,18 +99,22 @@ async function loadQuickSaleStock() {
   }
 }
 
+// Si cambia la sucursal, vacía el carrito y recarga
 document.getElementById('quick-sale-branch')?.addEventListener('change', () => {
   quickSaleCart = [];
   renderQuickSaleCart();
   loadQuickSaleStock();
 });
 
+// Busca mientras se escribe
 document.getElementById('quick-sale-search')?.addEventListener('input', debounce(renderQuickSaleResults, 150));
 
+// Cuántas unidades de ese producto hay en el carrito
 function inCart(productId) {
   return quickSaleCart.find(i => i.productId === productId)?.quantity || 0;
 }
 
+// Muestra los productos que coinciden con la búsqueda
 function renderQuickSaleResults() {
   const q = document.getElementById('quick-sale-search').value.toLowerCase().trim();
   const results = document.getElementById('quick-sale-results');
@@ -127,12 +137,14 @@ function renderQuickSaleResults() {
   }).join('');
 }
 
+// Al tocar un producto, suma una unidad
 document.getElementById('quick-sale-results')?.addEventListener('click', (e) => {
   const btn = e.target.closest('.quick-product');
   if (!btn || btn.disabled) return;
   changeQuickSaleQty(btn.dataset.productId, 1);
 });
 
+// Suma o resta unidades del carrito sin pasar el disponible
 function changeQuickSaleQty(productId, delta) {
   const stockItem = quickSaleStock.find(i => i.productId === productId);
   if (!stockItem) return;
@@ -152,12 +164,15 @@ function changeQuickSaleQty(productId, delta) {
   renderQuickSaleResults();
 }
 
+// Se deja disponible para los botones del HTML
 window.changeQuickSaleQty = changeQuickSaleQty;
 
+// Dibuja el carrito con el total de unidades
 function renderQuickSaleCart() {
   const container = document.getElementById('quick-sale-items');
   const totalUnits = quickSaleCart.reduce((acc, i) => acc + i.quantity, 0);
   document.getElementById('quick-sale-total').textContent = `${totalUnits} unidad${totalUnits === 1 ? '' : 'es'}`;
+  // Confirma la venta: registra un egreso por cada producto
   document.getElementById('btn-quick-sale-confirm').disabled = !quickSaleCart.length;
 
   if (!quickSaleCart.length) {

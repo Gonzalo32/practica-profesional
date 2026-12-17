@@ -2,8 +2,10 @@ const { BranchStock, PhysicalSpace, Order, StockMovement } = require('../models'
 const { buildStockAlerts } = require('./alertController');
 const { startOfDay } = require('../utils/format');
 
+// Todos los estados de un pedido, para el gráfico del panel
 const ORDER_STATUSES = ['PENDIENTE_VALIDACION', 'PENDIENTE', 'EN_PREPARACION', 'DESPACHADO', 'ENTREGADO', 'RECHAZADO', 'CANCELADO'];
 
+// Suma las unidades y la cantidad de productos de cada sucursal
 const buildStockByBranch = async () => {
   const [branches, stockItems] = await Promise.all([
     PhysicalSpace.find().sort({ name: 1 }).lean(),
@@ -17,6 +19,7 @@ const buildStockByBranch = async () => {
     products: 0
   }]));
 
+  // Suma las unidades de cada sucursal y cuenta los productos con stock
   for (const item of stockItems) {
     const row = byBranch.get(item.branchId.toString());
     if (!row) continue;
@@ -27,11 +30,14 @@ const buildStockByBranch = async () => {
   return [...byBranch.values()];
 };
 
+// Datos del panel: stock por sucursal, alertas, pedidos por estado y movimientos de los últimos 30 días
 const getDashboard = async (req, res) => {
   try {
+    // Desde hace 29 días hasta hoy (30 días)
     const since = startOfDay();
     since.setDate(since.getDate() - 29);
 
+    // Calcula todo al mismo tiempo; los movimientos se agrupan por día en entradas y salidas
     const [stockByBranch, alerts, ordersByStatusRaw, movementsRaw] = await Promise.all([
       buildStockByBranch(),
       buildStockAlerts(req.user),
@@ -48,6 +54,7 @@ const getDashboard = async (req, res) => {
       ])
     ]);
 
+    // Cantidad de pedidos de cada estado (0 si no hay)
     const ordersByStatus = ORDER_STATUSES.map(status => ({
       status,
       count: ordersByStatusRaw.find(o => o._id === status)?.count || 0
@@ -55,6 +62,7 @@ const getDashboard = async (req, res) => {
 
     const movementsMap = new Map(movementsRaw.map(m => [m._id, m]));
     const movementsLast30 = [];
+    // Completa los 30 días, aunque un día no tenga movimientos
     for (let i = 0; i < 30; i++) {
       const d = new Date(since);
       d.setDate(d.getDate() + i);
@@ -63,6 +71,7 @@ const getDashboard = async (req, res) => {
       movementsLast30.push({ date: key, entradas: m?.entradas || 0, salidas: m?.salidas || 0 });
     }
 
+    // Los 10 productos a los que más les falta para llegar al mínimo
     const topShortages = alerts
       .filter(a => a.deficit > 0)
       .sort((a, b) => b.deficit - a.deficit || a.currentQuantity - b.currentQuantity)
@@ -87,6 +96,7 @@ const getDashboard = async (req, res) => {
   }
 };
 
+// Exporta las funciones para usarlas en las rutas
 module.exports = {
   getDashboard
 };

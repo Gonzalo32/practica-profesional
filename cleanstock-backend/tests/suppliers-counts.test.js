@@ -1,16 +1,20 @@
+// Herramientas de pruebas de Node y ayudas comunes (helpers.js)
 const { describe, test, before, after, beforeEach } = require('node:test');
 const { app, request, startDatabase, stopDatabase, clearDatabase, seedScenario, auth, createUser, login , expect } = require('./helpers');
 const { BranchStock, StockEntry } = require('../models');
 
 let s;
 
+// Antes de todas las pruebas arranca una base en memoria; al final la apaga
 before(startDatabase);
 after(stopDatabase);
+// Antes de cada prueba vacía la base y carga el escenario de prueba (sucursales, producto y usuarios)
 beforeEach(async () => {
   await clearDatabase();
   s = await seedScenario();
 });
 
+// Devuelve el stock del producto en una sucursal
 const stockOf = async (branch) => (await BranchStock.findOne({ branchId: branch._id, productId: s.product._id }).lean()) || { quantity: 0 };
 
 describe('Proveedores y órdenes de compra', () => {

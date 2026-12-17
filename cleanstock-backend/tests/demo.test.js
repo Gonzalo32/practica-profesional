@@ -1,3 +1,4 @@
+// Herramientas de pruebas
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const bcrypt = require('bcryptjs');
@@ -7,6 +8,7 @@ const { seedDemo } = require('../services/demoSeed');
 
 const PASSWORD = 'demo1234';
 
+// Antes de las pruebas arranca la base en memoria y crea el Administrador
 before(async () => {
   await startDatabase();
   await clearDatabase();

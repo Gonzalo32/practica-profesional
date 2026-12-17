@@ -1,3 +1,4 @@
+// Herramientas de pruebas de Node y ayudas comunes (helpers.js)
 const { describe, test, before, after, beforeEach } = require('node:test');
 const { app, request, startDatabase, stopDatabase, clearDatabase, seedScenario, auth , expect } = require('./helpers');
 const { BranchStock, StockEntry, StockMovement, Product } = require('../models');
@@ -5,13 +6,16 @@ const { markExpiredLots } = require('../services/stockService');
 
 let s;
 
+// Antes de todas las pruebas arranca una base en memoria; al final la apaga
 before(startDatabase);
 after(stopDatabase);
+// Antes de cada prueba vacía la base y carga el escenario de prueba (sucursales, producto y usuarios)
 beforeEach(async () => {
   await clearDatabase();
   s = await seedScenario();
 });
 
+// Registra un ingreso de stock
 const addEntry = (token, data) => request(app).post('/api/inventory/stock').set(auth(token)).send({
   productId: s.product._id,
   branchId: s.central._id,
@@ -21,6 +25,7 @@ const addEntry = (token, data) => request(app).post('/api/inventory/stock').set(
   ...data
 });
 
+// Devuelve el stock del producto en una sucursal
 const stockOf = async (branch) => (await BranchStock.findOne({ branchId: branch._id, productId: s.product._id }).lean()) || { quantity: 0, reservedQuantity: 0 };
 
 describe('Ingresos, egresos y lotes', () => {

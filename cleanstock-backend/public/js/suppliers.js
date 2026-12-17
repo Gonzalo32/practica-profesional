@@ -1,7 +1,9 @@
+// Búsqueda, página y cantidad por página de proveedores
 let supplierSearch = '';
 let suppliersPage = 1;
 const SUPPLIERS_PER_PAGE = 10;
 
+// Carga la pantalla de proveedores
 async function loadSuppliersPanel() {
   await ensureBaseData();
   const isSupplierUser = hasRole('Proveedor');
@@ -14,11 +16,14 @@ async function loadSuppliersPanel() {
   await renderSuppliersTable();
 }
 
+// Página y provisiones cargadas
 let provisionsPage = 1;
 let loadedProvisions = [];
 
+// Solo el Administrador y el Responsable gestionan provisiones
 const canManageProvisions = () => hasRole('Administrador', 'Usuario Responsable');
 
+// Carga la pantalla de provisiones
 async function loadProvisionsPanel() {
   await ensureBaseData();
   const isSupplierUser = hasRole('Proveedor');
@@ -37,12 +42,14 @@ async function loadProvisionsPanel() {
   await loadProvisionEntries();
 }
 
+// Etiqueta de estado de la provisión
 function provisionStatusBadge(p) {
   return p.status === 'APROBADA'
     ? '<span class="status-badge status-entregado">Aprobada</span>'
     : '<span class="status-badge status-pendiente">Pendiente</span>';
 }
 
+// Carga y dibuja las provisiones con páginas
 async function loadProvisionEntries() {
   const tbody = document.getElementById('table-provisions-body');
   const canManage = canManageProvisions();
@@ -109,8 +116,10 @@ async function loadProvisionEntries() {
   });
 });
 
+// Abre el ingreso en modo provisión
 document.getElementById('btn-provisions-entry')?.addEventListener('click', () => openCreateStockEntryModal('provision'));
 
+// Aprueba una provisión después de confirmar: recién ahí entra al stock
 window.approveProvision = async (provisionId, checkbox) => {
   const p = loadedProvisions.find(x => x.id === provisionId);
   if (!p) return;
@@ -142,6 +151,7 @@ window.approveProvision = async (provisionId, checkbox) => {
   }
 };
 
+// Muestra el detalle de una provisión
 window.openViewProvisionModal = (provisionId) => {
   const p = loadedProvisions.find(x => x.id === provisionId);
   if (!p) return;
@@ -171,14 +181,17 @@ window.openViewProvisionModal = (provisionId) => {
   openModal('modal-view-provision');
 };
 
+// Provisión que se está editando y sus buscadores de marca
 let editingEntry = null;
 let editBrandPickers = new Map();
 
+// Abre el formulario para corregir una provisión
 window.openEditEntryModal = async (provisionId) => {
   editingEntry = loadedProvisions.find(e => e.id === provisionId);
   if (!editingEntry) return;
   const approved = editingEntry.status === 'APROBADA';
   const suppliers = await loadSuppliers().catch(() => []);
+  // Guarda la corrección (si ya estaba aprobada, pide motivo)
   document.getElementById('form-edit-entry').reset();
   fillSelect(document.getElementById('edit-entry-supplier'), suppliers, { placeholder: 'Sin proveedor', value: editingEntry.supplierId || '' });
   document.getElementById('edit-entry-supplier').value = editingEntry.supplierId || '';
@@ -261,6 +274,7 @@ document.getElementById('form-edit-entry')?.addEventListener('submit', async (e)
   }
 });
 
+// Dibuja la tabla de proveedores
 async function renderSuppliersTable() {
   const tbody = document.getElementById('table-suppliers-body');
   const isAdmin = hasRole('Administrador');
@@ -306,6 +320,7 @@ async function renderSuppliersTable() {
   }
 }
 
+// Muestra los datos de un proveedor
 window.openViewSupplierModal = (supplierId) => {
   const s = state.suppliers.find(x => String(x.id) === String(supplierId));
   if (!s) return;
@@ -321,14 +336,17 @@ window.openViewSupplierModal = (supplierId) => {
   openModal('modal-view-supplier');
 };
 
+// Búsqueda de proveedores
 document.getElementById('supplier-search')?.addEventListener('input', debounce((e) => {
   supplierSearch = e.target.value.toLowerCase().trim();
   suppliersPage = 1;
   renderSuppliersTable();
 }, 250));
 
+// Abre el formulario de proveedor (nuevo o para editar)
 window.openSupplierModal = (supplierId = null) => {
   const s = supplierId ? state.suppliers.find(x => x.id === supplierId) : null;
+  // Guarda el proveedor
   document.getElementById('form-supplier').reset();
   document.getElementById('supplier-id').value = s?.id || '';
   document.getElementById('supplier-name').value = s?.name || '';
@@ -366,6 +384,7 @@ document.getElementById('form-supplier')?.addEventListener('submit', async (e) =
   }
 });
 
+// Da de baja un proveedor después de confirmar
 window.deactivateSupplier = async (supplierId) => {
   const s = state.suppliers.find(x => x.id === supplierId);
   const ok = await confirmDialog({

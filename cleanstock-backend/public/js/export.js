@@ -1,3 +1,4 @@
+// Librerías para exportar a Excel y PDF (se cargan solo cuando se usan)
 const EXPORT_LIBS = {
   xlsx: ['https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'],
   pdf: [
@@ -6,7 +7,9 @@ const EXPORT_LIBS = {
   ]
 };
 
+// Guarda las librerías ya cargadas para no cargarlas dos veces
 const loadedScripts = new Map();
+// Carga un script externo una sola vez
 function loadScript(src) {
   if (!loadedScripts.has(src)) {
     loadedScripts.set(src, new Promise((resolve, reject) => {
@@ -23,21 +26,26 @@ function loadScript(src) {
   return loadedScripts.get(src);
 }
 
+// Carga las librerías del formato elegido
 async function loadExportLibs(format) {
   for (const src of EXPORT_LIBS[format]) await loadScript(src);
 }
 
+// Lo que se puede exportar en cada pantalla
 const exporters = {};
 
+// Registra qué datos exporta una pantalla
 function registerExporter(name, provider) {
   exporters[name] = provider;
 }
 
+// Nombre del archivo con la fecha de hoy
 function exportFileName(base) {
   const date = new Date().toISOString().slice(0, 10);
   return `${base}_${date}`.replace(/[^\w\-áéíóúñÁÉÍÓÚÑ]+/g, '_');
 }
 
+// Exporta los datos de una pantalla a Excel o PDF
 async function exportData(name, format) {
   const provider = exporters[name];
   if (!provider) return;
@@ -83,6 +91,7 @@ async function exportData(name, format) {
   }
 }
 
+// Los botones con data-export exportan al tocarlos
 document.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-export]');
   if (!btn) return;

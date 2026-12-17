@@ -1,5 +1,7 @@
+// Vencimientos cargados
 let loadedExpirations = [];
 
+// Carga los lotes vencidos o por vencer
 async function loadExpirationsPanel() {
   await ensureBaseData();
   const branchFilter = document.getElementById('exp-filter-branch');
@@ -21,11 +23,13 @@ async function loadExpirationsPanel() {
   }
 }
 
+// Filtra por sucursal
 function filteredExpirations() {
   const branchId = document.getElementById('exp-filter-branch').value;
   return loadedExpirations.filter(e => !branchId || e.branchId === branchId);
 }
 
+// Dibuja los contadores y la tabla de vencimientos
 function renderExpirations() {
   const list = filteredExpirations();
   const expExpired = document.getElementById('exp-stat-expired');
@@ -63,6 +67,7 @@ function renderExpirations() {
   }).join('');
 }
 
+// Da de baja un lote vencido: abre el egreso con el tipo VENCIDO
 window.writeOffLot = (lotId) => {
   const lot = loadedExpirations.find(e => e.id === lotId);
   if (!lot) return;
@@ -75,9 +80,11 @@ window.writeOffLot = (lotId) => {
   });
 };
 
+// Filtros de días y sucursal
 document.getElementById('exp-filter-days')?.addEventListener('change', loadExpirationsPanel);
 document.getElementById('exp-filter-branch')?.addEventListener('change', renderExpirations);
 
+// Datos para exportar los vencimientos
 registerExporter('expirations', async () => ({
   title: 'Vencimientos',
   columns: [

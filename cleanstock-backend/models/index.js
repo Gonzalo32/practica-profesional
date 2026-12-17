@@ -1,3 +1,4 @@
+// Junta todos los modelos en un solo lugar
 const { connectDB, mongoose } = require('../config/database');
 const User = require('./User');
 const ActivityLog = require('./ActivityLog');
@@ -17,10 +18,12 @@ const Provision = require('./Provision');
 const { Counter, nextSequence } = require('./Counter');
 const Settings = require('./Settings');
 
+// Conecta la base (la llama server.js al arrancar)
 const syncDatabase = async () => {
   await connectDB();
 };
 
+// Exporta todo para importarlo con require('../models')
 module.exports = {
   mongoose,
   connectDB,

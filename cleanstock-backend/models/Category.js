@@ -1,5 +1,6 @@
 const { mongoose } = require('../config/database');
 
+// Categoría de productos (nombre único)
 const categorySchema = new mongoose.Schema({
   name: {
     type: String,
@@ -14,6 +15,7 @@ const categorySchema = new mongoose.Schema({
   toObject: { virtuals: true }
 });
 
+// Crea el modelo (si ya existía, lo reutiliza)
 const Category = mongoose.models.Category || mongoose.model('Category', categorySchema);
 
 module.exports = Category;

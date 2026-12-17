@@ -1,11 +1,14 @@
+// Herramientas de pruebas de Node y ayudas comunes (helpers.js)
 const { describe, test, before, after, beforeEach } = require('node:test');
 const { app, request, startDatabase, stopDatabase, clearDatabase, seedScenario, auth, createUser, login , expect } = require('./helpers');
-const { BranchStock, StockEntry, StockMovement } = require('../models');
+const { BranchStock, StockEntry, StockMovement, Order, OrderItem } = require('../models');
 
 let s;
 
+// Antes de todas las pruebas arranca una base en memoria; al final la apaga
 before(startDatabase);
 after(stopDatabase);
+// Antes de cada prueba vacía la base y carga el escenario de prueba (sucursales, producto y usuarios)
 beforeEach(async () => {
   await clearDatabase();
   s = await seedScenario();
@@ -14,14 +17,17 @@ beforeEach(async () => {
   });
 });
 
+// Devuelve el stock del producto en una sucursal
 const stockOf = async (branch) => (await BranchStock.findOne({ branchId: branch._id, productId: s.product._id }).lean()) || { quantity: 0, reservedQuantity: 0 };
 
+// Crea un pedido de Central a Norte con la cantidad indicada
 const createOrder = (token, quantity) => request(app).post('/api/orders').set(auth(token)).send({
   items: [{ productId: s.product._id, quantity }],
   fromBranchId: s.central._id,
   toBranchId: s.norte._id
 });
 
+// Cambia el estado de un pedido
 const setStatus = (token, orderId, status) => request(app).put(`/api/orders/${orderId}/status`).set(auth(token)).send({ status });
 
 describe('Pedidos entre sucursales', () => {
@@ -216,6 +222,36 @@ describe('Pedidos entre sucursales', () => {
     expect(res.status).toBe(200);
     expect((await stockOf(s.central)).reservedQuantity).toBe(0);
     expect((await stockOf(s.central)).quantity).toBe(10);
+  });
+
+  test('eliminar un pedido lo borra de la base y libera la reserva; ya en preparación no se puede', async () => {
+    const order = (await createOrder(s.tokens.solicitante, 6)).body.order;
+    expect((await stockOf(s.central)).reservedQuantity).toBe(6);
+    // El Despachante no puede eliminar pedidos
+    expect((await request(app).delete(`/api/orders/${order.id}`).set(auth(s.tokens.despachante))).status).toBe(403);
+    // Quien lo pidió lo elimina: desaparece el pedido con sus renglones y se libera lo reservado
+    const res = await request(app).delete(`/api/orders/${order.id}`).set(auth(s.tokens.solicitante));
+    expect(res.status).toBe(200);
+    expect(await Order.findById(order.id)).toBe(null);
+    expect(await OrderItem.countDocuments({ orderId: order.id })).toBe(0);
+    expect((await stockOf(s.central)).reservedQuantity).toBe(0);
+    expect((await stockOf(s.central)).quantity).toBe(10);
+    // Otro pedido que ya se empezó a preparar no se puede eliminar
+    const otro = (await createOrder(s.tokens.solicitante, 4)).body.order;
+    await setStatus(s.tokens.despachante, otro.id, 'EN_PREPARACION');
+    expect((await request(app).delete(`/api/orders/${otro.id}`).set(auth(s.tokens.solicitante))).status).toBe(403);
+    expect((await stockOf(s.central)).reservedQuantity).toBe(4);
+  });
+
+  test('el responsable solo elimina los pedidos de su sucursal, aunque no los haya hecho él', async () => {
+    // El responsable del escenario es de Central: no puede eliminar un pedido que pidió Norte
+    const deNorte = (await createOrder(s.tokens.solicitante, 3)).body.order;
+    expect((await request(app).delete(`/api/orders/${deNorte.id}`).set(auth(s.tokens.responsable))).status).toBe(403);
+    // Un responsable de Norte sí lo puede eliminar, aunque lo haya hecho el solicitante
+    const respNorte = await createUser('Usuario Responsable', { physicalSpaceId: s.norte._id });
+    const res = await request(app).delete(`/api/orders/${deNorte.id}`).set(auth(await login(respNorte)));
+    expect(res.status).toBe(200);
+    expect((await stockOf(s.central)).reservedQuantity).toBe(0);
   });
 
   test('un responsable también puede crear pedidos, preparar con variantes específicas y confirmar recepción', async () => {

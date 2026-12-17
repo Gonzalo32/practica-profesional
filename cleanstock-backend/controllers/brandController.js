@@ -2,6 +2,7 @@ const { Brand, Product, ActivityLog } = require('../models');
 const { normalizeBrand } = require('../models/Brand');
 const { escapeRegex } = require('../utils/format');
 
+// Cuenta cuántas letras hay que cambiar para pasar de un nombre a otro (sirve para detectar marcas mal escritas)
 const editDistance = (a, b) => {
   const row = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
@@ -16,8 +17,10 @@ const editDistance = (a, b) => {
   return row[b.length];
 };
 
+// Busca hasta 3 marcas parecidas al nombre escrito
 const similarBrands = async (normalized, excludeId = null) => {
   const all = await Brand.find(excludeId ? { _id: { $ne: excludeId } } : {}).lean();
+  // Cuántas letras distintas se aceptan: 1 si el nombre es corto, 2 si es largo
   const tolerance = normalized.length <= 4 ? 1 : 2;
   return all
     .map(b => ({ b, d: editDistance(normalized, b.normalizedName) }))
@@ -27,12 +30,15 @@ const similarBrands = async (normalized, excludeId = null) => {
     .map(x => ({ id: x.b._id.toString(), name: x.b.name }));
 };
 
+// Arma la marca para mandarla a la pantalla
 const format = (b, products = 0) => ({ id: b._id.toString(), name: b.name, products });
 
+// Lista las marcas con la cantidad de productos que usa cada una
 const getBrands = async (req, res) => {
   try {
     const filter = {};
     const q = normalizeBrand(req.query.q);
+    // Si buscan, filtra por el nombre normalizado
     if (q) filter.normalizedName = new RegExp(escapeRegex(q));
     const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 500));
     const [brands, counts] = await Promise.all([
@@ -46,16 +52,19 @@ const getBrands = async (req, res) => {
   }
 };
 
+// Crea una marca; si ya existe o hay una parecida avisa con 409 (force la crea igual)
 const createBrand = async (req, res) => {
   try {
     const name = String(req.body.name || '').replace(/\s+/g, ' ').trim();
     const normalized = normalizeBrand(name);
     if (!normalized) return res.status(400).json({ message: 'Escribí el nombre de la marca.' });
 
+    // Si ya existe con otra forma de escribirse, avisa cuál es
     const existing = await Brand.findOne({ normalizedName: normalized }).lean();
     if (existing) {
       return res.status(409).json({ message: `La marca "${existing.name}" ya existe.`, existing: format(existing) });
     }
+    // Si hay una parecida, pregunta "¿Quisiste decir...?" (force la crea igual)
     if (!req.body.force) {
       const similar = await similarBrands(normalized);
       if (similar.length) {
@@ -72,6 +81,7 @@ const createBrand = async (req, res) => {
   }
 };
 
+// Renombra una marca controlando que no exista otra igual
 const updateBrand = async (req, res) => {
   try {
     const brand = await Brand.findById(req.params.id);
@@ -80,6 +90,7 @@ const updateBrand = async (req, res) => {
     const normalized = normalizeBrand(name);
     if (!normalized) return res.status(400).json({ message: 'Escribí el nombre de la marca.' });
 
+    // No puede quedar igual a otra marca
     const clash = await Brand.findOne({ normalizedName: normalized, _id: { $ne: brand._id } }).lean();
     if (clash) return res.status(409).json({ message: `Ya existe la marca "${clash.name}".`, existing: format(clash) });
 
@@ -94,10 +105,12 @@ const updateBrand = async (req, res) => {
   }
 };
 
+// Elimina una marca solo si ningún producto la usa
 const deleteBrand = async (req, res) => {
   try {
     const brand = await Brand.findById(req.params.id).lean();
     if (!brand) return res.status(404).json({ message: 'Marca no encontrada' });
+    // Si algún producto la usa, no se puede eliminar
     const linked = await Product.countDocuments({ brandId: brand._id });
     if (linked) {
       return res.status(400).json({ message: `No se puede eliminar "${brand.name}": la usan ${linked} producto(s). Cambiales la marca primero.` });
@@ -110,4 +123,5 @@ const deleteBrand = async (req, res) => {
   }
 };
 
+// Exporta las funciones para usarlas en las rutas
 module.exports = { getBrands, createBrand, updateBrand, deleteBrand, similarBrands, editDistance };

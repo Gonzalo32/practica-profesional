@@ -3,22 +3,27 @@ const { User, ActivityLog } = require('../models');
 const { toId, escapeRegex, parsePagination, startOfDay } = require('../utils/format');
 const { getSettings } = require('../services/settingsService');
 
+// Crea un usuario guardando la contraseña encriptada con bcrypt (si no es Administrador necesita sucursal)
 const createUser = async (req, res) => {
   try {
     const { username, password, role, physicalSpaceId, supplierId, firstName, lastName, email, phone, document, cuil, birthDate, address, zipCode } = req.body;
 
+    // El usuario y el correo no se pueden repetir
     const userExists = await User.findOne({ $or: [{ username }, ...(email ? [{ email }] : [])] });
     if (userExists) {
       return res.status(400).json({ message: 'Ya existe un usuario con ese correo' });
     }
 
+    // Encripta la contraseña con bcrypt
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(password, salt);
 
     const settings = await getSettings();
     const targetRole = role || 'Solicitante';
+    // Sin sucursal, en modo un solo local usa el local principal
     const branchId = physicalSpaceId || (settings.singleBranchMode ? settings.mainBranchId : null);
 
+    // Todos menos el Administrador necesitan sucursal
     if (targetRole !== 'Administrador' && targetRole !== 'Proveedor' && !branchId) {
       return res.status(400).json({ message: 'Los usuarios que no sean Administrador o Proveedor deben tener una sucursal asignada obligatoriamente.' });
     }
@@ -52,8 +57,10 @@ const createUser = async (req, res) => {
   }
 };
 
+// Lista los usuarios con su sucursal
 const getUsers = async (req, res) => {
   try {
+    // Trae los usuarios con su sucursal y su proveedor
     const users = await User.find()
       .populate('physicalSpaceId', 'name type')
       .populate('supplierId', 'name')
@@ -91,6 +98,7 @@ const getUsers = async (req, res) => {
   }
 };
 
+// Edita un usuario; si viene contraseña nueva, la encripta
 const updateUser = async (req, res) => {
   try {
     const { id } = req.params;
@@ -101,25 +109,30 @@ const updateUser = async (req, res) => {
       return res.status(404).json({ message: 'Usuario no encontrado' });
     }
 
+    // Si cambia el usuario, controla que no lo tenga otro
     if (username && username !== user.username) {
       const taken = await User.exists({ username, _id: { $ne: id } });
       if (taken) return res.status(400).json({ message: 'Ya existe otro usuario con ese correo' });
       user.username = username;
     }
+    // El Administrador no se puede sacar a sí mismo el rol
     if (role) {
       if (String(id) === String(req.user.id) && role !== 'Administrador') {
         return res.status(400).json({ message: 'No podés quitarte a vos mismo el rol de Administrador' });
       }
       user.role = role;
     }
+    // Si viene contraseña nueva, la encripta
     if (password) {
       const salt = await bcrypt.genSalt(10);
       user.passwordHash = await bcrypt.hash(password, salt);
     }
     if (physicalSpaceId !== undefined) user.physicalSpaceId = physicalSpaceId || null;
     if (supplierId !== undefined) user.supplierId = supplierId || null;
+    // Solo el Proveedor tiene empresa proveedora
     if (user.role !== 'Proveedor') user.supplierId = null;
 
+    // Si queda sin sucursal: en modo un solo local usa el principal, si no da error
     if (user.role !== 'Administrador' && user.role !== 'Proveedor' && !user.physicalSpaceId) {
       const settings = await getSettings();
       if (!settings.singleBranchMode || !settings.mainBranchId) {
@@ -127,6 +140,7 @@ const updateUser = async (req, res) => {
       }
       user.physicalSpaceId = settings.mainBranchId;
     }
+    // Cambia solo los datos que llegaron
     if (firstName !== undefined) user.firstName = firstName || null;
     if (lastName !== undefined) user.lastName = lastName || null;
     if (email !== undefined) user.email = email || null;
@@ -151,10 +165,12 @@ const updateUser = async (req, res) => {
   }
 };
 
+// Da de baja un usuario sin borrarlo (no deja darse de baja a uno mismo)
 const deactivateUser = async (req, res) => {
   try {
     const { id } = req.params;
 
+    // No se puede dar de baja a sí mismo
     if (String(id) === String(req.user.id)) {
       return res.status(400).json({ message: 'No podés dar de baja tu propio usuario' });
     }
@@ -164,6 +180,7 @@ const deactivateUser = async (req, res) => {
       return res.status(404).json({ message: 'Usuario no encontrado' });
     }
 
+    // No se borra: se marca como inactivo y ya no puede entrar
     user.isActive = false;
     await user.save();
 
@@ -179,12 +196,15 @@ const deactivateUser = async (req, res) => {
   }
 };
 
+// Registro de auditoría con filtros por acción, texto y fechas, en páginas
 const getAuditLogs = async (req, res) => {
   try {
     const { action, q, from, to } = req.query;
     const filter = {};
+    // Filtros por acción y por texto
     if (action) filter.action = action;
     if (q) filter.details = { $regex: escapeRegex(q), $options: 'i' };
+    // Filtro por fechas
     if (from || to) {
       filter.createdAt = {};
       if (from) filter.createdAt.$gte = startOfDay(from);
@@ -197,6 +217,7 @@ const getAuditLogs = async (req, res) => {
 
     const { page, limit, skip } = parsePagination(req.query, 25);
 
+    // Trae la página, el total y la lista de acciones para el filtro
     const [logs, total, actions] = await Promise.all([
       ActivityLog.find(filter)
         .populate('userId', 'username role firstName lastName')
@@ -230,6 +251,7 @@ const getAuditLogs = async (req, res) => {
   }
 };
 
+// Exporta las funciones para usarlas en las rutas
 module.exports = {
   createUser,
   getUsers,

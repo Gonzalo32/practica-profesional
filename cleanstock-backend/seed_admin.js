@@ -2,9 +2,11 @@ require('dotenv').config();
 const bcrypt = require('bcryptjs');
 const { connectDB, User } = require('./models');
 
+// Script para crear o actualizar el Administrador de prueba (npm run seed)
 async function seedAdmin() {
   try {
     const password = process.env.ADMIN_INITIAL_PASSWORD;
+    // Sin clave en el .env no sigue
     if (!password) {
       console.error('Falta ADMIN_INITIAL_PASSWORD en el archivo .env. Definila y volvé a ejecutar el script.');
       process.exit(1);
@@ -17,6 +19,7 @@ async function seedAdmin() {
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(password, salt);
 
+    // Datos del Administrador de prueba
     const testData = {
       username,
       email,
@@ -33,11 +36,13 @@ async function seedAdmin() {
       isActive: true
     };
 
+    // Busca el admin por usuario; si no está, cualquier Administrador
     let user = await User.findOne({ username });
     if (!user) {
       user = await User.findOne({ role: 'Administrador' });
     }
 
+    // Si existe lo actualiza, si no lo crea
     if (user) {
       Object.assign(user, testData);
       await user.save();
@@ -53,4 +58,5 @@ async function seedAdmin() {
   }
 }
 
+// Ejecuta el script
 seedAdmin();

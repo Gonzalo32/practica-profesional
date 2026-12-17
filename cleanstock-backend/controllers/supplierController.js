@@ -2,6 +2,7 @@ const { Supplier, Product, ActivityLog, PurchaseOrder, PhysicalSpace, nextSequen
 const stock = require('../services/stockService');
 const { toId, formatPurchaseOrderCode } = require('../utils/format');
 
+// Arma el proveedor para mandarlo a la pantalla, con sus productos
 const formatSupplier = (s) => ({
   id: s._id.toString(),
   name: s.name,
@@ -17,9 +18,12 @@ const formatSupplier = (s) => ({
   createdAt: s.createdAt
 });
 
+// Lista los proveedores activos (all=true trae también los dados de baja)
 const getSuppliers = async (req, res) => {
   try {
+    // Por defecto solo los activos
     const filter = req.query.all === 'true' ? {} : { isActive: true };
+    // El Proveedor solo se ve a sí mismo
     if (req.user.role === 'Proveedor') {
       if (!req.user.supplierId) return res.json([]);
       filter._id = req.user.supplierId;
@@ -31,8 +35,10 @@ const getSuppliers = async (req, res) => {
   }
 };
 
+// Toma del pedido solo los datos permitidos del proveedor
 const pickSupplierFields = (body) => {
   const data = {};
+  // Los campos que llegan vacíos se guardan como null
   ['name', 'cuit', 'contactName', 'email', 'phone', 'address', 'notes'].forEach(field => {
     if (body[field] !== undefined) data[field] = body[field] === '' ? null : body[field];
   });
@@ -40,12 +46,14 @@ const pickSupplierFields = (body) => {
   return data;
 };
 
+// Arma el mensaje cuando el proveedor ya existe (mismo CUIT o misma razón social)
 const duplicateSupplierMessage = (error) => (
   Object.keys(error.keyPattern || {})[0] === 'cuit'
     ? 'Ya existe un proveedor con ese CUIT.'
     : 'Ya existe un proveedor con esa razón social.'
 );
 
+// Crea un proveedor
 const createSupplier = async (req, res) => {
   try {
     const supplier = await Supplier.create(pickSupplierFields(req.body));
@@ -56,11 +64,13 @@ const createSupplier = async (req, res) => {
     });
     res.status(201).json(formatSupplier(supplier));
   } catch (error) {
+    // Razón social o CUIT repetidos
     if (error.code === 11000) return res.status(400).json({ message: duplicateSupplierMessage(error) });
     res.status(500).json({ message: 'Error creando proveedor', error: error.message });
   }
 };
 
+// Edita un proveedor
 const updateSupplier = async (req, res) => {
   try {
     const supplier = await Supplier.findByIdAndUpdate(req.params.id, pickSupplierFields(req.body), { returnDocument: 'after', runValidators: true });
@@ -77,8 +87,10 @@ const updateSupplier = async (req, res) => {
   }
 };
 
+// Da de baja un proveedor sin borrarlo
 const deactivateSupplier = async (req, res) => {
   try {
+    // No se borra: se marca como inactivo
     const supplier = await Supplier.findByIdAndUpdate(req.params.id, { isActive: false }, { returnDocument: 'after' });
     if (!supplier) return res.status(404).json({ message: 'Proveedor no encontrado' });
     await ActivityLog.create({
@@ -92,6 +104,7 @@ const deactivateSupplier = async (req, res) => {
   }
 };
 
+// Arma la orden de compra para mandarla a la pantalla
 const formatPurchaseOrder = (po) => ({
   id: po._id.toString(),
   number: po.number,
@@ -115,17 +128,20 @@ const formatPurchaseOrder = (po) => ({
   }))
 });
 
+// Trae los datos relacionados de la orden: proveedor, sucursal, productos y quién la creó
 const populatePurchaseOrder = (query) => query
   .populate('supplierId', 'name')
   .populate('branchId', 'name')
   .populate('items.productId', 'name perishable')
   .populate('createdBy', 'firstName lastName username');
 
+// Lista las órdenes de compra, de la más nueva a la más vieja
 const getPurchaseOrders = async (req, res) => {
   try {
     const filter = {};
     if (req.query.status) filter.status = req.query.status;
     if (req.query.supplierId) filter.supplierId = req.query.supplierId;
+    // El Proveedor ve solo sus órdenes
     if (req.user.role === 'Proveedor') {
       if (!req.user.supplierId) return res.json([]);
       filter.supplierId = req.user.supplierId;
@@ -137,9 +153,11 @@ const getPurchaseOrders = async (req, res) => {
   }
 };
 
+// Crea una orden de compra controlando que el proveedor, la sucursal y los productos existan
 const createPurchaseOrder = async (req, res) => {
   try {
     const { supplierId, branchId, notes, items } = req.body;
+    // El proveedor tiene que estar activo y los productos existir
     const [supplier, branch, productCount] = await Promise.all([
       Supplier.findOne({ _id: supplierId, isActive: true }),
       PhysicalSpace.findById(branchId),
@@ -151,6 +169,7 @@ const createPurchaseOrder = async (req, res) => {
       return res.status(400).json({ message: 'Uno o más productos no existen' });
     }
 
+    // Crea la orden con el próximo número (OC-0001)
     const po = await PurchaseOrder.create({
       number: await nextSequence('purchaseOrder'),
       supplierId,
@@ -176,9 +195,11 @@ const createPurchaseOrder = async (req, res) => {
   }
 };
 
+// Recibe la orden de compra: crea los lotes y suma el stock en la sucursal
 const receivePurchaseOrder = async (req, res) => {
   try {
     const lots = req.body.lots || [];
+    // Busca el lote que indicaron para cada producto
     const lotFor = (productId) => {
       const lot = lots.find(l => String(l.productId) === String(productId));
       return lot && lot.lotNumber ? { ...lot, expirationDate: lot.expirationDate || null } : null;
@@ -186,8 +207,10 @@ const receivePurchaseOrder = async (req, res) => {
 
     const pending = await PurchaseOrder.findById(req.params.id).populate('items.productId', 'name perishable');
     if (!pending) return res.status(404).json({ message: 'Orden de compra no encontrada' });
+    // Solo se reciben órdenes pendientes
     if (pending.status !== 'PENDIENTE') return res.status(400).json({ message: `La orden ya está ${pending.status.toLowerCase()}` });
 
+    // Si el producto vence, el lote y la fecha son obligatorios
     for (const item of pending.items) {
       const lot = lotFor(item.productId?._id);
       if (item.productId?.perishable !== false && !(lot && lot.lotNumber && lot.expirationDate)) {
@@ -196,6 +219,7 @@ const receivePurchaseOrder = async (req, res) => {
     }
 
     const po = await PurchaseOrder.findOneAndUpdate(
+      // La marca RECIBIDA solo si sigue pendiente
       { _id: req.params.id, status: 'PENDIENTE' },
       { $set: { status: 'RECIBIDA', receivedBy: req.user.id, receivedAt: new Date() } },
       { returnDocument: 'after' }
@@ -203,6 +227,7 @@ const receivePurchaseOrder = async (req, res) => {
     if (!po) return res.status(409).json({ message: 'La orden fue modificada por otro usuario' });
 
     const code = formatPurchaseOrderCode(po);
+    // Por cada producto: crea el lote, suma el stock y registra el movimiento
     for (const item of po.items) {
       const lot = lotFor(item.productId);
       if (lot) {
@@ -244,9 +269,11 @@ const receivePurchaseOrder = async (req, res) => {
   }
 };
 
+// Cancela una orden de compra pendiente
 const cancelPurchaseOrder = async (req, res) => {
   try {
     const po = await PurchaseOrder.findOneAndUpdate(
+      // Solo se cancela si sigue pendiente
       { _id: req.params.id, status: 'PENDIENTE' },
       { $set: { status: 'CANCELADA' } },
       { returnDocument: 'after' }
@@ -263,6 +290,7 @@ const cancelPurchaseOrder = async (req, res) => {
   }
 };
 
+// Exporta las funciones para usarlas en las rutas
 module.exports = {
   getSuppliers,
   createSupplier,

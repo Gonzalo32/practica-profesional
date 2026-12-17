@@ -1,5 +1,7 @@
+// Dirección base de la API: todas las peticiones empiezan con /api
 const API_BASE = '/api';
 
+// Lee el usuario guardado en el navegador; si está roto, lo borra
 function getStoredUser() {
   try {
     const raw = localStorage.getItem('cleanstock_user');
@@ -11,12 +13,14 @@ function getStoredUser() {
   }
 }
 
+// Lee el token guardado en el navegador
 function getStoredToken() {
   const token = localStorage.getItem('cleanstock_token');
   if (!token || token === 'undefined' || token === 'null') return null;
   return token;
 }
 
+// Estado de la pantalla: el usuario, su token y los datos que se usan en todos lados
 const state = {
   token: getStoredToken(),
   user: getStoredUser(),
@@ -29,6 +33,7 @@ const state = {
   currentTab: ''
 };
 
+// Reemplaza los caracteres especiales para que un texto no se pueda ejecutar como HTML (evita XSS)
 function escapeHtml(value) {
   if (value === null || value === undefined) return '';
   return String(value)
@@ -39,20 +44,24 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+// Pone la primera letra en mayúscula
 function capitalize(str) {
   if (!str) return '';
   return str.charAt(0).toUpperCase() + str.slice(1);
 }
 
+// Devuelve true si el usuario tiene alguno de esos roles
 function hasRole(...roles) {
   return !!state.user && roles.includes(state.user.role);
 }
 
+// Sucursal del usuario (en modo un solo local, el local principal)
 function userBranchId() {
   if (isSingleBranch()) return state.settings.mainBranchId;
   return state.user?.branchId || state.user?.EspacioFisico?.id || null;
 }
 
+// Devuelve el nombre de una sucursal a partir de su id
 function getBranchName(branchIdOrObj) {
   if (!branchIdOrObj) return 'Sin sucursal';
   if (typeof branchIdOrObj === 'object' && branchIdOrObj.name) return branchIdOrObj.name;
@@ -61,6 +70,7 @@ function getBranchName(branchIdOrObj) {
   return found ? found.name : idStr;
 }
 
+// Devuelve el nombre de un producto a partir de su id
 function getProductName(productIdOrObj) {
   if (!productIdOrObj) return 'Sin producto';
   if (typeof productIdOrObj === 'object' && productIdOrObj.name) return productIdOrObj.name;
@@ -69,12 +79,14 @@ function getProductName(productIdOrObj) {
   return found ? found.name : idStr;
 }
 
+// Nombre de la sucursal con su tipo, sin repetirlo
 function branchLabel(b) {
   if (!b) return '';
   const type = b.type || '';
   return b.name.toLowerCase().startsWith(type.toLowerCase()) ? b.name : `${b.name} · ${capitalize(type)}`;
 }
 
+// Apellido y nombre del usuario, o su usuario si no tiene
 function getUserDisplayName(userOrObj) {
   if (!userOrObj) return 'Sistema';
   if (typeof userOrObj === 'string') return userOrObj;
@@ -84,6 +96,7 @@ function getUserDisplayName(userOrObj) {
   return userOrObj.username || userOrObj.email || 'Usuario';
 }
 
+// Arma el texto de la auditoría resaltando productos y sucursales
 function formatLogDetails(details) {
   if (!details) return '';
   let text = escapeHtml(details);
@@ -96,6 +109,7 @@ function formatLogDetails(details) {
   return text;
 }
 
+// Código del pedido (PED-0004)
 function formatOrderCode(order) {
   if (!order) return '';
   if (order.code) return order.code;
@@ -103,15 +117,18 @@ function formatOrderCode(order) {
   return `#${String(order.id || order._id || '').substring(0, 8).toUpperCase()}`;
 }
 
+// Número con formato argentino (1.234)
 function formatNumber(value) {
   return new Intl.NumberFormat('es-AR').format(Number(value) || 0);
 }
 
+// Fecha y hora con formato argentino
 function formatDateTime(value) {
   if (!value) return '—';
   return new Date(value).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
+// Solo la fecha
 function formatDateOnly(value) {
   if (!value) return '—';
   const d = new Date(value);
@@ -119,6 +136,7 @@ function formatDateOnly(value) {
   return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
 }
 
+// Cómo se muestra cada estado del pedido en pantalla
 const STATUS_LABELS = {
   PENDIENTE_VALIDACION: 'En revisión',
   PENDIENTE: 'Pendiente',
@@ -129,10 +147,12 @@ const STATUS_LABELS = {
   CANCELADO: 'Cancelado'
 };
 
+// Texto del estado
 function statusLabel(status) {
   return STATUS_LABELS[status] || status;
 }
 
+// Clase de color de cada estado
 function getStatusClass(status) {
   if (status === 'PENDIENTE_VALIDACION' || status === 'PENDIENTE') return 'pendiente';
   if (status === 'EN_PREPARACION') return 'preparacion';
@@ -142,10 +162,12 @@ function getStatusClass(status) {
   return 'rechazado';
 }
 
+// Etiqueta de color con el estado
 function statusBadge(status) {
   return `<span class="status-badge status-${getStatusClass(status)}">${escapeHtml(statusLabel(status))}</span>`;
 }
 
+// Espera a que el usuario deje de escribir antes de ejecutar (para las búsquedas)
 function debounce(fn, wait = 300) {
   let timer;
   return (...args) => {
@@ -154,19 +176,26 @@ function debounce(fn, wait = 300) {
   };
 }
 
+// Hace todas las peticiones al servidor: agrega el token y maneja los errores
 async function apiFetch(path, options = {}) {
+  // Si hay sesión, manda el token en el encabezado Authorization
   const headers = {
     'Content-Type': 'application/json',
     ...(state.token ? { Authorization: `Bearer ${state.token}` } : {})
   };
 
+  // Manda la petición al servidor (/api + la ruta)
   const response = await fetch(`${API_BASE}${path}`, {
+    // Copia lo que se pasó: método, datos, etc.
     ...options,
+    // Junta los encabezados de siempre (token y JSON) con los extra
     headers: { ...headers, ...options.headers }
   });
 
+  // Lee la respuesta, si no es JSON, usa un objeto vacío
   const data = await response.json().catch(() => ({}));
 
+  // 401: la sesión venció o el token no sirve; cierra la sesión (salvo en el login)
   if (response.status === 401) {
     if (path === '/auth/login') {
       throw new Error(data.message || 'Usuario o contraseña incorrectos');
@@ -176,6 +205,7 @@ async function apiFetch(path, options = {}) {
     throw new Error('No autorizado');
   }
 
+  // Cualquier otro error: lo lanza con el mensaje del servidor
   if (!response.ok) {
     const error = new Error(data.message || 'Ocurrió un error en la solicitud');
     error.status = response.status;
@@ -185,6 +215,7 @@ async function apiFetch(path, options = {}) {
   return data;
 }
 
+// Carga productos, categorías, sucursales y marcas, que se usan en varias pantallas
 async function loadBaseData() {
   try {
     const [products, categories, branches, brands] = await Promise.all([
@@ -202,18 +233,21 @@ async function loadBaseData() {
   }
 }
 
+// Carga los datos base solo si todavía no están
 async function ensureBaseData() {
   if (!state.products.length || !state.branches.length || !state.categories.length) {
     await loadBaseData();
   }
 }
 
+// Carga los proveedores (solo los roles que pueden verlos)
 async function loadSuppliers() {
   if (!hasRole('Administrador', 'Usuario Responsable', 'Proveedor')) return [];
   state.suppliers = await apiFetch('/suppliers');
   return state.suppliers;
 }
 
+// Muestra un aviso en la esquina que se cierra solo
 function showToast(message, type = 'info', duration = 4500) {
   const container = document.getElementById('toast-container');
   if (!container) return;
@@ -232,6 +266,7 @@ function showToast(message, type = 'info', duration = 4500) {
   setTimeout(remove, duration);
 }
 
+// Abre una ventana modal
 function openModal(id) {
   const modal = document.getElementById(id);
   if (!modal) return;
@@ -240,6 +275,7 @@ function openModal(id) {
   if (focusable) setTimeout(() => focusable.focus(), 50);
 }
 
+// Cierra una ventana modal
 function closeModal(id) {
   const modal = typeof id === 'string' ? document.getElementById(id) : id;
   if (!modal) return;
@@ -247,6 +283,7 @@ function closeModal(id) {
   modal.dispatchEvent(new CustomEvent('modal:closed'));
 }
 
+// Cierra el modal al tocar un botón de cerrar o afuera de la ventana
 document.addEventListener('click', (e) => {
   const closer = e.target.closest('[data-close-modal]');
   if (closer) {
@@ -258,12 +295,14 @@ document.addEventListener('click', (e) => {
   }
 });
 
+// Cierra el modal abierto con la tecla Escape
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   const open = [...document.querySelectorAll('.modal:not(.hidden)')].pop();
   if (open && open.id !== 'modal-confirm') closeModal(open);
 });
 
+// Muestra una ventana de confirmación y espera la respuesta (true o false)
 function confirmDialog({ title = 'Confirmar', message = '', html = '', confirmText = 'Confirmar', danger = false } = {}) {
   return new Promise(resolve => {
     const modal = document.getElementById('modal-confirm');
@@ -297,6 +336,7 @@ function confirmDialog({ title = 'Confirmar', message = '', html = '', confirmTe
   });
 }
 
+// Muestra filas grises mientras la tabla carga
 function setTableLoading(tbody, cols, rows = 4) {
   if (!tbody) return;
   tbody.innerHTML = Array.from({ length: rows }, () => `
@@ -304,12 +344,14 @@ function setTableLoading(tbody, cols, rows = 4) {
   `).join('');
 }
 
+// Íconos de los botones de las tablas
 const ICON_VIEW = '<svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
 const ICON_EDIT = '<svg viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>';
 const ICON_DELETE = '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
 
 const EMPTY_ICON ='<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>';
 
+// Muestra un mensaje cuando la tabla no tiene datos
 function renderEmptyRow(tbody, cols, title, desc = '') {
   if (!tbody) return;
   tbody.innerHTML = `
@@ -324,11 +366,13 @@ function renderEmptyRow(tbody, cols, title, desc = '') {
     </tr>`;
 }
 
+// Muestra un error en la tabla
 function renderErrorRow(tbody, cols, message) {
   if (!tbody) return;
   tbody.innerHTML = `<tr><td colspan="${cols}" class="empty-text text-danger">No se pudo cargar: ${escapeHtml(message)}</td></tr>`;
 }
 
+// Dibuja los botones de página anterior y siguiente
 function renderPagination(containerId, { page, pages, total }, label, onChange) {
   const container = document.getElementById(containerId);
   if (!container) return;
@@ -348,6 +392,7 @@ function renderPagination(containerId, { page, pages, total }, label, onChange) 
   });
 }
 
+// Divide una lista en páginas (cuando la paginación se hace en pantalla)
 function paginate(list, page, perPage) {
   const pages = Math.max(1, Math.ceil(list.length / perPage));
   const current = Math.min(Math.max(1, page), pages);
@@ -359,6 +404,7 @@ function paginate(list, page, perPage) {
   };
 }
 
+// Llena una lista desplegable con opciones
 function fillSelect(select, items, { placeholder = null, placeholderDisabled = false, value = '', getValue = i => i.id, getLabel = i => i.name } = {}) {
   if (!select) return;
   const current = value || select.value;
@@ -373,10 +419,13 @@ function fillSelect(select, items, { placeholder = null, placeholderDisabled = f
   else if (placeholder !== null) select.selectedIndex = 0;
 }
 
+// Cantidad máxima de resultados en las listas con buscador
 const SELECT_SEARCH_MAX = 50;
+// Pasa el texto a minúscula y sin tildes, para buscar
 const normalizeSearchText = (text) => String(text || '')
   .normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
+// Convierte una lista desplegable en una con buscador
 function makeSelectSearchable(select, { placeholder = 'Buscar artículo...', inline = false } = {}) {
   if (!select || select._searchable) return;
 
@@ -494,6 +543,7 @@ function makeSelectSearchable(select, { placeholder = 'Buscar artículo...', inl
   sync();
 }
 
+// Sucursales con las que puede trabajar el usuario: todas el Administrador, el resto solo la suya
 function operableBranches() {
   if (isSingleBranch()) return state.branches.filter(b => String(b.id) === String(state.settings.mainBranchId));
   if (hasRole('Administrador')) return state.branches;
@@ -501,14 +551,17 @@ function operableBranches() {
   return state.branches.filter(b => String(b.id) === String(own));
 }
 
+// Sucursales donde puede cargar ingresos
 function entryBranches() {
   return operableBranches();
 }
 
+// true si el negocio trabaja con un solo local
 function isSingleBranch() {
   return !!state.settings?.singleBranchMode && !!state.settings?.mainBranchId;
 }
 
+// Carga la configuración del negocio
 async function loadSettings() {
   try {
     state.settings = await apiFetch('/settings');
@@ -519,10 +572,12 @@ async function loadSettings() {
   return state.settings;
 }
 
+// Oculta lo que no hace falta en modo un solo local
 function applySettingsToUI() {
   document.body.classList.toggle('single-branch', isSingleBranch());
 }
 
+// Cambia el texto del botón de tema (claro u oscuro)
 function applyThemeLabels() {
   const theme = document.documentElement.getAttribute('data-theme');
   document.querySelectorAll('[data-theme-toggle] .theme-label').forEach(el => {
@@ -530,6 +585,7 @@ function applyThemeLabels() {
   });
 }
 
+// Cambia entre modo claro y oscuro y lo guarda
 document.addEventListener('click', (e) => {
   if (!e.target.closest('[data-theme-toggle]')) return;
   const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
@@ -539,6 +595,7 @@ document.addEventListener('click', (e) => {
   document.dispatchEvent(new CustomEvent('theme:changed'));
 });
 
+// Pone en mayúscula la primera letra de cada oración que se escribe (salvo en el usuario del login)
 document.addEventListener('input', (e) => {
   const el = e.target;
   if (!el || el.id === 'username') return;
